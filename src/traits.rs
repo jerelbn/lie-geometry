@@ -15,12 +15,38 @@
 
 use crate::scalar::Real;
 use core::fmt::Debug;
-use nalgebra::{SMatrix, SVector};
+use nalgebra::{DMatrix, SMatrix, SVector};
 
 /// A DOF-dimensional tangent vector.
 pub type Tangent<T, const DOF: usize> = SVector<T, DOF>;
 /// A DOF × DOF Jacobian between tangent spaces.
 pub type Jacobian<T, const DOF: usize> = SMatrix<T, DOF, DOF>;
+
+/// A matrix that converts to and from a dense `DMatrix`, so that generic code (the
+/// [`TangentGroup`](crate::TangentGroup)) can assemble block matrices from any group's matrix representation.
+pub trait DenseMatrix<T: Real>: Sized {
+    fn to_dmatrix(&self) -> DMatrix<T>;
+    /// From a matrix of the same shape.
+    fn from_dmatrix(m: &DMatrix<T>) -> Self;
+}
+
+impl<T: Real, const R: usize, const C: usize> DenseMatrix<T> for SMatrix<T, R, C> {
+    fn to_dmatrix(&self) -> DMatrix<T> {
+        DMatrix::from_fn(R, C, |i, j| self[(i, j)])
+    }
+    fn from_dmatrix(m: &DMatrix<T>) -> Self {
+        SMatrix::from_fn(|i, j| m[(i, j)])
+    }
+}
+
+impl<T: Real> DenseMatrix<T> for DMatrix<T> {
+    fn to_dmatrix(&self) -> DMatrix<T> {
+        self.clone()
+    }
+    fn from_dmatrix(m: &DMatrix<T>) -> Self {
+        m.clone()
+    }
+}
 
 /// A smooth manifold with a retraction: `x.plus(δ)` and `y.minus(x)` with `x.plus(y.minus(x)) == y`.
 pub trait Manifold<const DOF: usize>: Clone + Debug {
@@ -53,7 +79,7 @@ pub trait Manifold<const DOF: usize>: Clone + Debug {
 /// it, so generic code can write `G::Scalar` with both traits in scope.
 pub trait LieGroup<const DOF: usize, const DIM: usize>: Manifold<DOF> + Copy {
     /// The square matrix representation of the group and of its Lie algebra.
-    type Matrix: Clone + Debug;
+    type Matrix: Clone + Debug + DenseMatrix<Self::Scalar>;
 
     // ---- Required ----------------------------------------------------------------------------------
 

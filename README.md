@@ -13,6 +13,9 @@ robotics](https://arxiv.org/abs/1812.01537)".
 | `SE3<T>` | SE(3) | 6 | R³ | [ρ; θ] |
 | `SE23<T>` | SE₂(3), extended pose | 9 | R³ | [ρ; θ; ν] |
 | `SGal3<T>` | SGal(3), Galilean | 10 | R³ (and events) | [ρ; ν; θ; s] |
+| `Sim3<T>` | Sim(3), similarity | 7 | R³ | [ρ; θ; σ], scale e^σ |
+| `SL3<T>` | SL(3), homographies | 8 | R³ (and image points) | affine then projective, see below |
+| `TangentGroup<G, N, D, 2N>` | G ⋉ 𝔤, tangent group | 2N | as G | [ξ; β] |
 | `bundle!` | products of the above | Σ | stacked | stacked |
 | `S2<T>` | S², unit vectors | 2 | — | B(p)ᵀ log_p |
 
@@ -68,6 +71,22 @@ bundle! {
 }
 ```
 
+The tangent group pairs any group G with an element of its own Lie algebra, with the product
+(X₁, b₁)(X₂, b₂) = (X₁X₂, b₁ + Ad_{X₁} b₂). It is the symmetry used by equivariant filters for inertial navigation
+with IMU biases (Fornasier et al.), where the bias transforms by the adjoint instead of sitting in a separate Rⁿ block.
+`TSO3`, `TSE3`, `TSE23` (SE₂(3) ⋉ 𝔰𝔢₂(3), 18 DOF) and `TSGal3` (SGal(3) ⋉ 𝔤𝔞𝔩(3), 20 DOF) name the common cases. For
+any other group, write the DOF twice, as in `TangentGroup<SE2<f64>, 3, 2, 6>`, because stable Rust cannot compute 2N
+in a type:
+
+```rust
+use lie_geometry::prelude::*;
+use nalgebra::SVector;
+
+let x = TSE23::<f64>::new(SE23::identity(), SVector::from([0.01; 9]));   // pose and bias
+let y = x + SVector::<f64, 18>::repeat(0.1);
+let (d, j_d_y, j_d_x) = y.rminus_jac(&x);
+```
+
 ## Conventions
 
 - **Tangents are plain `SVector<T, DOF>`**, with the translation part first for SE(3).
@@ -84,9 +103,24 @@ bundle! {
 
 Notes:
 
+- Exp and Log of Sim(3) are closed forms. Their coefficients depend on both σ and θ. They are summed from a
+  series for σ² + θ² < 1 and taken from closed forms elsewhere.
+- Sim(3)'s Jacobians, SL(3)'s Exp, Log and Jacobians, and the off-diagonal block of the tangent group's Jacobian
+  have no practical closed form. They are evaluated as the matrix functions φ(±ad_τ), with φ(A) = (e^A − I)/A, by
+  scaling and squaring. Near zero this evaluates the Taylor series directly, so it is accurate there too. The
+  tangent group's diagonal blocks are G's own closed forms.
+- SL(3)'s tangent is hat(τ) = [[τ₃ + τ₄, τ₅ − τ₂, τ₀], [τ₅ + τ₂, τ₃ − τ₄, τ₁], [τ₆, τ₇, −2τ₃]]. τ₀, τ₁ are translation,
+  τ₂ rotation, τ₃ scale, τ₄ stretch, τ₅ shear and τ₆, τ₇ the projective part. `act` is the linear action on R³;
+  `transform_point` and `transform_point_jac` are the homography on image points. Exp is not surjective onto
+  SL(3): Log is NaN for elements with eigenvalues on the negative real axis. `SL3::from_matrix` rescales any
+  invertible matrix to unit determinant.
+- The tangent group's `act` is G's action through X. Its matrix form is block-diagonal: G's matrix next to
+  [[Ad_X, b], [0, 1]].
+
 - SGal(3)'s `act` on a 3D point is p ↦ R p + t, with time dropped. It is not a group action. Use
   `act_event` for the action on (p, t) events.
-- `Rn` and bundles use a dynamic `DMatrix` for their matrix form, because N + 1 is not a stable const generic.
+- `Rn`, bundles and the tangent group use a dynamic `DMatrix` for their matrix form, because N + 1 is not a
+  stable const generic.
 
 ## Tests
 
@@ -94,7 +128,9 @@ Notes:
 
 - Every Jacobian of every operation against central finite differences, at tangent magnitudes from 1e-9 to 2.9
   rad, which covers both sides of every series/closed-form switch.
-- Each coefficient's series against its closed form at the switch, and in `f32` against `f64`.
+- Each coefficient's series against its closed form at the switch, and in `f32` against `f64`. For Sim(3)
+  this covers the whole circle σ² + θ² = 1, plus W against quadrature.
+- The matrix functions e^A, φ(A), Dφ(A)[B] and log against their definitions.
 - The group axioms.
 - `Exp = expm(hat)`, `Ad = X hat X⁻¹` and `ad = [hat, hat]` on the matrix representation.
 - `Jl = Ad Jr` and round trips.
@@ -108,7 +144,8 @@ and, with `--features serde`, serialization.
   dynamic matrices of `Rn` and bundles). Enable `libm` for the floating-point functions.
 - `rand` (default): `LieGroup::random` and the helpers in `lie_geometry::random`.
 - `serde`: `Serialize` and `Deserialize`. Deserializing `SO2`, `SO3` and `S2` normalizes the stored value and
-  rejects zero.
+  rejects zero. `SL3` is rescaled to unit determinant and a singular matrix is rejected. A `Sim3` scale that is not
+  positive is rejected.
 
 ## License
 

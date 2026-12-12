@@ -46,6 +46,24 @@ fn sgal3() {
     }
 }
 
+#[test]
+fn sim3() {
+    check_group::<Sim3<f64>, 7, 3>();
+}
+#[test]
+fn sl3() {
+    check_group::<SL3<f64>, 8, 3>();
+}
+#[test]
+fn tangent_groups() {
+    check_group::<TSO3<f64>, 6, 3>();
+    check_group::<TSE3<f64>, 12, 3>();
+    check_group::<TSE23<f64>, 18, 3>();
+    check_group_with::<TSGal3<f64>, 20, 3>(false);
+    check_group::<TangentGroup<SE2<f64>, 3, 2, 6>, 6, 2>();
+    check_group::<TangentGroup<Rn<f64, 2>, 2, 2, 4>, 4, 2>();
+}
+
 bundle! {
     /// A test bundle of three different groups.
     pub struct Mixed<T> {
@@ -106,6 +124,11 @@ matrix_checks!(se3_matrix, SE3<f64>, 6, 3);
 matrix_checks!(se23_matrix, SE23<f64>, 9, 3);
 matrix_checks!(sgal3_matrix, SGal3<f64>, 10, 3);
 matrix_checks!(rn_matrix, Rn<f64, 4>, 4, 4);
+matrix_checks!(sim3_matrix, Sim3<f64>, 7, 3);
+matrix_checks!(sl3_matrix, SL3<f64>, 8, 3);
+matrix_checks!(tse23_matrix, TSE23<f64>, 18, 3);
+matrix_checks!(tsgal3_matrix, TSGal3<f64>, 20, 3);
+matrix_checks!(tso3_matrix, TSO3<f64>, 6, 3);
 
 #[test]
 fn act_matches_matrix() {

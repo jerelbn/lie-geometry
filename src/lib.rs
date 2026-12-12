@@ -10,6 +10,9 @@
 //! | [`SE3`] | SE(3) | 6 | R³ | [ρ; θ] |
 //! | [`SE23`] | SE₂(3) | 9 | R³ | [ρ; θ; ν] |
 //! | [`SGal3`] | SGal(3) | 10 | R³ | [ρ; ν; θ; s] |
+//! | [`Sim3`] | Sim(3) | 7 | R³ | [ρ; θ; σ], scale e^σ |
+//! | [`SL3`] | SL(3), homographies | 8 | R³ (and image points) | see [`SL3`] |
+//! | [`TangentGroup`] | G ⋉ 𝔤 ([`TSO3`], [`TSE3`], [`TSE23`], [`TSGal3`]) | 2 DOF(G) | as G | [ξ; β] |
 //! | [`bundle!`](macro@bundle) | products | Σ | stacked | stacked |
 //! | [`S2`] | S² (manifold, not a group) | 2 | — | B(p)ᵀ log |
 //!
@@ -36,6 +39,7 @@ pub mod bundle;
 #[cfg(feature = "rand")]
 pub mod random;
 mod fmt;
+mod linalg;
 mod rn;
 mod s2;
 pub mod scalar;
@@ -45,8 +49,11 @@ mod se3;
 #[cfg(feature = "serde")]
 mod serde_impl;
 mod sgal3;
+mod sim3;
+mod sl3;
 mod so2;
 mod so3;
+mod tangent_group;
 pub mod traits;
 
 pub use rn::{Rn, R1, R2, R3, R4, R5, R6, R7, R8, R9};
@@ -56,9 +63,12 @@ pub use se2::SE2;
 pub use se23::SE23;
 pub use se3::SE3;
 pub use sgal3::SGal3;
+pub use sim3::Sim3;
+pub use sl3::SL3;
 pub use so2::SO2;
 pub use so3::SO3;
-pub use traits::{Jacobian, LieGroup, Manifold, Tangent};
+pub use tangent_group::{TangentGroup, TSE23, TSE3, TSGal3, TSO3};
+pub use traits::{DenseMatrix, Jacobian, LieGroup, Manifold, Tangent};
 
 // Paths used by the `bundle!` macro in the caller's crate.
 #[doc(hidden)]
@@ -71,5 +81,8 @@ pub use rand as __rand;
 
 /// `use lie_geometry::prelude::*;` brings in the traits and every type.
 pub mod prelude {
-    pub use crate::{bundle, LieGroup, Manifold, Rn, SE2, SE23, SE3, SGal3, SO2, SO3, S2, Jacobian, Tangent};
+    pub use crate::{
+        bundle, Jacobian, LieGroup, Manifold, Rn, SGal3, Sim3, Tangent, TangentGroup, S2, SE2, SE23, SE3, SL3, SO2,
+        SO3, TSE23, TSE3, TSGal3, TSO3,
+    };
 }

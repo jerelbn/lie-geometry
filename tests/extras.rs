@@ -7,7 +7,7 @@ use approx::AbsDiffEq;
 use common::{assert_close, num_jac_mm, num_jac_mv, rng};
 use lie_geometry::algorithms::{cubic_bspline, cubic_bspline_jac};
 use lie_geometry::prelude::*;
-use nalgebra::{Isometry2, Isometry3, Matrix3, Rotation3, SVector, UnitComplex, UnitQuaternion, Vector2, Vector3};
+use nalgebra::{Isometry2, Isometry3, Matrix3, Rotation3, SMatrix, SVector, UnitComplex, UnitQuaternion, Vector2, Vector3};
 use std::f64::consts::PI;
 
 #[test]
@@ -238,6 +238,26 @@ fn spline_derivatives() {
 
 #[cfg(feature = "serde")]
 #[test]
+fn serde_new_groups() {
+    let mut r = rng();
+    let x = Sim3::<f64>::random(&mut r);
+    let back: Sim3<f64> = serde_json::from_str(&serde_json::to_string(&x).unwrap()).unwrap();
+    assert!(back.is_approx(&x, 1e-12));
+    let bad = r#"{"t":[0.0,0.0,0.0],"so3":{"q":[0.0,0.0,0.0,1.0]},"s":-1.0}"#;
+    assert!(serde_json::from_str::<Sim3<f64>>(bad).is_err());
+    let h = SL3::<f64>::random(&mut r);
+    let back: SL3<f64> = serde_json::from_str(&serde_json::to_string(&h).unwrap()).unwrap();
+    assert!(back.is_approx(&h, 1e-12));
+    let scaled: SL3<f64> = serde_json::from_str(r#"{"h":[2.0,0.0,0.0,0.0,2.0,0.0,0.0,0.0,2.0]}"#).unwrap();
+    assert!(scaled.is_approx(&SL3::identity(), 1e-15));
+    assert!(serde_json::from_str::<SL3<f64>>(r#"{"h":[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]}"#).is_err());
+    let t = TSE23::<f64>::random(&mut r);
+    let back: TSE23<f64> = serde_json::from_str(&serde_json::to_string(&t).unwrap()).unwrap();
+    assert!(back.is_approx(&t, 1e-12));
+}
+
+#[cfg(feature = "serde")]
+#[test]
 fn serde_round_trip() {
     let mut r = rng();
     let x = SGal3::<f64>::random(&mut r);
@@ -252,4 +272,102 @@ fn serde_round_trip() {
     assert_eq!(s.vector(), &Vector3::z());
     assert!(serde_json::from_str::<SO3<f64>>(r#"{"q":[0.0,0.0,0.0,0.0]}"#).is_err());
     assert!(serde_json::from_str::<S2<f64>>(r#"{"p":[0.0,0.0,0.0]}"#).is_err());
+}
+
+#[test]
+fn sim3_conversions_and_action() {
+    let mut r = rng();
+    for _ in 0..10 {
+        let x = Sim3::<f64>::random(&mut r);
+        let p = Vector3::new(0.3, -1.2, 2.0);
+        let h = x.to_matrix() * p.push(1.0);
+        assert_close(&x.act(&p), &h.fixed_rows::<3>(0).into_owned(), 1e-12, "Sim3 act");
+        assert!((x.scale() - x.log()[6].exp()).abs() < 1e-12);
+        let sim: nalgebra::Similarity3<f64> = x.into();
+        assert_close(&(sim * nalgebra::Point3::from(p)).coords, &x.act(&p), 1e-12, "Similarity3 action");
+        assert!(Sim3::from(sim).is_approx(&x, 1e-12));
+        let e = SE3::<f64>::random(&mut r);
+        assert_close(&Sim3::from(e).act(&p), &e.act(&p), 1e-12, "Sim3 from SE3");
+        assert!(x.cast::<f32>().cast::<f64>().is_approx(&x, 1e-5));
+    }
+    // Pure scale and pure translation, where the W coefficients take their limits.
+    let x = Sim3::<f64>::exp(&SVector::from([1.0, 2.0, 3.0, 0.0, 0.0, 0.0, 0.0]));
+    assert_close(x.translation(), &Vector3::new(1.0, 2.0, 3.0), 1e-15, "Sim3 pure translation");
+    let x = Sim3::<f64>::exp(&SVector::from([1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.0]));
+    assert!((x.translation().x - (2.0f64.exp() - 1.0) / 2.0).abs() < 1e-14, "Sim3 translation under scale");
+}
+
+#[test]
+fn sl3_homography() {
+    let mut r = rng();
+    for _ in 0..10 {
+        let x = SL3::<f64>::random(&mut r);
+        assert!((x.matrix().determinant() - 1.0).abs() < 1e-12, "unit determinant");
+        // A homography is defined up to scale: −2H is the same element.
+        let y = SL3::from_matrix(&(x.matrix() * -2.0)).unwrap();
+        assert!(y.is_approx(&x, 1e-12));
+        let p = Vector2::new(0.2, -0.4);
+        let (q, jx, jp) = x.transform_point_jac(&p);
+        let h = x.matrix() * Vector3::new(p.x, p.y, 1.0);
+        assert_close(&q, &(h.xy() / h.z), 1e-12, "projective action");
+        assert_close(&jx, &num_jac_mv(&x, |a: &SL3<f64>| a.transform_point(&p)), 1e-6, "transform_point_jac X");
+        let jp_num = common::num_jac_vv(&p, |v| x.transform_point(v));
+        assert_close(&jp, &jp_num, 1e-6, "transform_point_jac p");
+        // The projective action is a group action.
+        let z = SL3::<f64>::random(&mut r);
+        assert_close(&x.compose(&z).transform_point(&p), &x.transform_point(&z.transform_point(&p)), 1e-9, "(XZ)p");
+    }
+    assert!(SL3::from_matrix(&Matrix3::<f64>::zeros()).is_none());
+    // An element with no real logarithm: distinct negative eigenvalues.
+    let bad = SL3::<f64>::from_matrix(&Matrix3::from_diagonal(&Vector3::new(-2.0, -0.5, 1.0))).unwrap();
+    assert!(bad.log()[0].is_nan());
+}
+
+#[test]
+fn tangent_group_structure() {
+    let mut r = rng();
+    for _ in 0..10 {
+        let (x, y) = (TSE23::<f64>::random(&mut r), TSE23::<f64>::random(&mut r));
+        // (X₁, b₁)(X₂, b₂) = (X₁X₂, b₁ + Ad_{X₁} b₂).
+        let xy = x.compose(&y);
+        assert!(xy.group().is_approx(&x.group().compose(y.group()), 1e-12));
+        assert_close(xy.algebra(), &(x.algebra() + x.group().adj() * y.algebra()), 1e-12, "tangent group product");
+        // Exp(ξ, β) = (Exp ξ, Jl(ξ) β).
+        let tau: SVector<f64, 18> = lie_geometry::random::uniform_vector(&mut r);
+        let (xi, beta) = (tau.fixed_rows::<9>(0).into_owned(), tau.fixed_rows::<9>(9).into_owned());
+        let e = TSE23::<f64>::exp(&tau);
+        assert!(e.group().is_approx(&SE23::exp(&xi), 1e-12));
+        assert_close(e.algebra(), &(SE23::ljac(&xi) * beta), 1e-12, "tangent group Exp");
+        // The diagonal blocks of the Jacobian are G's.
+        let j = TSE23::<f64>::rjac(&tau);
+        assert_close(&j.fixed_view::<9, 9>(9, 9).into_owned(), &SE23::rjac(&xi), 1e-15, "Jr diagonal");
+        assert_eq!(j.fixed_view::<9, 9>(0, 9).into_owned(), SMatrix::<f64, 9, 9>::zeros(), "Jr upper block");
+    }
+    let x = TSO3::new(SO3::from_rpy(0.1, 0.2, 0.3), Vector3::new(1.0, 2.0, 3.0));
+    assert_eq!(TSO3::<f64>::default(), TSO3::identity());
+    assert!(format!("{x:.1}").starts_with("TangentGroup { x: SO3 { q: ["));
+    assert!(format!("{x:.1}").ends_with("b: [1.0, 2.0, 3.0] }"));
+}
+
+#[test]
+fn new_groups_display() {
+    let x = Sim3::new(Vector3::new(1.0, 2.0, 3.0), SO3::identity(), 2.0);
+    assert_eq!(format!("{x:.1}"), "Sim3 { t: [1.0, 2.0, 3.0], q: [1.0, 0.0, 0.0, 0.0], s: 2.0 }");
+    assert_eq!(format!("{:.0}", SL3::<f64>::identity()), "SL3 [[1, 0, 0], [0, 1, 0], [0, 0, 1]]");
+}
+
+/// Sim(3) and the tangent group's Jacobians in f32 stay close to their f64 values.
+#[test]
+fn f32_jacobians_new_groups() {
+    let mut r = rng();
+    for scale in [1e-3, 0.3, 0.99, 1.01, 2.5] {
+        let tau = lie_geometry::random::uniform_vector::<f64, _, 7>(&mut r).normalize() * scale;
+        let (j64, j32) = (Sim3::<f64>::rjac(&tau), Sim3::<f32>::rjac(&tau.map(|v| v as f32)).map(f64::from));
+        assert!((j64 - j32).abs().max() < 1e-5, "Sim3 rjac f32 at {scale}");
+        let x = Sim3::<f64>::exp(&tau);
+        assert!((x.cast::<f32>().log().map(f64::from) - tau).abs().max() < 1e-5, "Sim3 log f32 at {scale}");
+        let tau = lie_geometry::random::uniform_vector::<f64, _, 18>(&mut r).normalize() * scale;
+        let (j64, j32) = (TSE23::<f64>::rjac(&tau), TSE23::<f32>::rjac(&tau.map(|v| v as f32)).map(f64::from));
+        assert!((j64 - j32).abs().max() < 1e-5, "TSE23 rjac f32 at {scale}");
+    }
 }
