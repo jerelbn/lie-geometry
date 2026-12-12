@@ -1,6 +1,6 @@
 # lie-geometry
 
-Lie groups and manifolds for state estimation, in pure Rust on [nalgebra](https://nalgebra.org). The
+Lie groups and manifolds for state estimation, in pure Rust on [nalgebra](https://nalgebra.rs). The
 conventions follow Solà et al., "[A micro Lie theory for state estimation in
 robotics](https://arxiv.org/abs/1812.01537)".
 
