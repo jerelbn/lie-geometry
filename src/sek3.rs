@@ -260,18 +260,22 @@ impl<T: Real, const K: usize, const DOF: usize> core::fmt::Display for SEK3<T, K
 
 // ---- Two-frame groups -----------------------------------------------------------------------------------------
 
-/// A two-frame group, after Barrau and Bonnabel ("The Geometry of Navigation Problems", IEEE TAC 2023): a
-/// rotation R, K vectors xᵢ in the world frame and L vectors yⱼ in the body frame, with the product
+/// The two-frame group SO(3)₊K,L of Barrau and Bonnabel ("The Geometry of Navigation Problems", IEEE Transactions
+/// on Automatic Control, 2022, doi:10.1109/TAC.2022.3144328): a rotation R, K vectors xᵢ in the world frame and L
+/// vectors yⱼ in the body frame, with the product of their Definition 9, Eq. (10),
 ///
-/// (R₁, xᵢ, yⱼ) · (R₂, x′ᵢ, y′ⱼ) = (R₁R₂, xᵢ + R₁ x′ᵢ, R₂ᵀ yⱼ + y′ⱼ).
+/// (R₁, xᵢ, yⱼ) · (R₂, x′ᵢ, y′ⱼ) = (R₁R₂, xᵢ + R₁ x′ᵢ, R₂ᵀ yⱼ + y′ⱼ),
 ///
-/// DOF must be 3 + 3(K + L). Tangent = [θ; ρ for each x; ρ for each y].
+/// and the inverse (Rᵀ, −Rᵀ xᵢ, −R yⱼ) of their Eq. (11). DOF must be 3 + 3(K + L). Tangent = [θ; ρ for each x;
+/// ρ for each y], the layout of their Proposition 9, whose Exp (Eq. 54) is xᵢ = Jl(θ) ρᵢ and yⱼ = Jl(−θ) ρⱼ.
+/// With L = 0 it is SE_k(3), as the paper notes.
 ///
 /// World-frame vectors (position, velocity) compose as in SE_k(3); body-frame vectors (IMU biases) are rotated
 /// by the *right* factor. The map (R, x, y) ↦ (R, x, R y) is an isomorphism onto SE_{K+L}(3) whose derivative at
-/// the identity is the identity, so Exp, Log, the adjoint and the Jacobians are those of [`SEK3`] on the vectors
-/// (xᵢ, R yⱼ); what differs is the stored state and the error it induces: a right perturbation moves a body-frame
-/// vector in the body frame. [`act`](LieGroup::act) is p ↦ R p + x₁.
+/// the identity is the identity (this library's observation, checked by its tests), so the adjoint and the
+/// Jacobians are those of [`SEK3`] on the vectors (xᵢ, R yⱼ); what differs is the stored state and the error it
+/// induces: a right perturbation moves a body-frame vector in the body frame. [`act`](LieGroup::act) is
+/// p ↦ R p + x₁.
 ///
 /// ```
 /// use lie_geometry::{LieGroup, TwoFrame};

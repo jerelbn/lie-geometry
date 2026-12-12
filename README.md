@@ -96,7 +96,7 @@ let (d, j_d_y, j_d_x) = y.rminus_jac(&x);
 
 `SEK3` is SO(3) acting on K vectors that all rotate with it. Use it for InEKF SLAM with landmarks, or for
 contact points on legged robots. SE(3) and SE₂(3) are K = 1 and K = 2 with a different tangent order. `TwoFrame`
-(Barrau and Bonnabel) adds L vectors in the body frame, such as IMU biases, which the right factor rotates:
+(Barrau and Bonnabel, IEEE TAC 2022, Eq. 10) adds L vectors in the body frame, such as IMU biases, which the right factor rotates:
 (R₁, x, y)(R₂, x′, y′) = (R₁R₂, x + R₁x′, R₂ᵀy + y′). It is isomorphic to SE_{K+L}(3) through y ↦ Ry, so the
 two share Exp, Log and the Jacobians; it differs in the stored state and the error that state induces. Both take
 their DOF as an extra parameter, as the tangent group does.
