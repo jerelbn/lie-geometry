@@ -214,6 +214,110 @@ macro_rules! bundle {
     }};
 }
 
+/// Declares a struct that is the product of several manifolds, such as [`S2`](crate::S2) next to groups, and
+/// implements [`Manifold`](crate::Manifold) for it.
+///
+/// Use it when a member is not a Lie group, so that [`bundle!`](macro@crate::bundle) does not apply: for example
+/// a LiDAR-inertial state that keeps gravity as a direction on S². ⊕ and ⊖ act member by member, the tangent
+/// is the concatenation of the members' tangents, and the Jacobians are block-diagonal. Give each member's type
+/// with its DOF:
+///
+/// ```
+/// use lie_geometry::{manifold_bundle, Manifold, Rn, SE3, S2};
+/// manifold_bundle! {
+///     /// Pose, velocity and gravity direction.
+///     pub struct State<T> {
+///         pose: SE3<T> [6],
+///         vel: Rn<T, 3> [3],
+///         gravity: S2<T> [2],
+///     }
+/// }
+/// let x = State { pose: SE3::<f64>::default(), vel: Rn::default(), gravity: S2::new(nalgebra::Vector3::z()) };
+/// let d = lie_geometry::Tangent::<f64, 11>::repeat(0.1);
+/// assert!((x.plus(&d).minus(&x) - d).norm() < 1e-12);
+/// ```
+///
+/// The macro also implements `approx::AbsDiffEq`; attributes on the struct are passed through.
+#[macro_export]
+macro_rules! manifold_bundle {
+    (
+        $(#[$meta:meta])*
+        $vis:vis struct $name:ident<T> {
+            $( $field:ident : $ty:ty [ $dof:literal ] ),+ $(,)?
+        }
+    ) => {
+        $(#[$meta])*
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        $vis struct $name<T: $crate::Real> {
+            $( pub $field: $ty, )+
+        }
+
+        impl<T: $crate::Real> $crate::Manifold<{ 0 $(+ $dof)+ }> for $name<T> {
+            type Scalar = T;
+            fn plus(&self, d: &$crate::Tangent<T, { 0 $(+ $dof)+ }>) -> Self {
+                let mut k = 0usize;
+                $(
+                    let $field = $crate::Manifold::<$dof>::plus(&self.$field, &d.fixed_rows::<$dof>(k).into());
+                    k += $dof;
+                )+
+                let _ = k;
+                Self { $( $field, )+ }
+            }
+            fn minus(&self, o: &Self) -> $crate::Tangent<T, { 0 $(+ $dof)+ }> {
+                let mut out = $crate::Tangent::<T, { 0 $(+ $dof)+ }>::zeros();
+                let mut k = 0usize;
+                $(
+                    out.fixed_rows_mut::<$dof>(k).copy_from(&$crate::Manifold::<$dof>::minus(&self.$field, &o.$field));
+                    k += $dof;
+                )+
+                let _ = k;
+                out
+            }
+            fn plus_jac(&self, d: &$crate::Tangent<T, { 0 $(+ $dof)+ }>)
+                -> (Self, $crate::Jacobian<T, { 0 $(+ $dof)+ }>, $crate::Jacobian<T, { 0 $(+ $dof)+ }>) {
+                let mut jx = $crate::Jacobian::<T, { 0 $(+ $dof)+ }>::zeros();
+                let mut jd = $crate::Jacobian::<T, { 0 $(+ $dof)+ }>::zeros();
+                let mut k = 0usize;
+                $(
+                    let ($field, a, b) =
+                        $crate::Manifold::<$dof>::plus_jac(&self.$field, &d.fixed_rows::<$dof>(k).into());
+                    jx.fixed_view_mut::<$dof, $dof>(k, k).copy_from(&a);
+                    jd.fixed_view_mut::<$dof, $dof>(k, k).copy_from(&b);
+                    k += $dof;
+                )+
+                let _ = k;
+                (Self { $( $field, )+ }, jx, jd)
+            }
+            fn minus_jac(&self, o: &Self)
+                -> ($crate::Tangent<T, { 0 $(+ $dof)+ }>, $crate::Jacobian<T, { 0 $(+ $dof)+ }>, $crate::Jacobian<T, { 0 $(+ $dof)+ }>) {
+                let mut out = $crate::Tangent::<T, { 0 $(+ $dof)+ }>::zeros();
+                let mut ja = $crate::Jacobian::<T, { 0 $(+ $dof)+ }>::zeros();
+                let mut jb = $crate::Jacobian::<T, { 0 $(+ $dof)+ }>::zeros();
+                let mut k = 0usize;
+                $(
+                    let (v, a, b) = $crate::Manifold::<$dof>::minus_jac(&self.$field, &o.$field);
+                    out.fixed_rows_mut::<$dof>(k).copy_from(&v);
+                    ja.fixed_view_mut::<$dof, $dof>(k, k).copy_from(&a);
+                    jb.fixed_view_mut::<$dof, $dof>(k, k).copy_from(&b);
+                    k += $dof;
+                )+
+                let _ = k;
+                (out, ja, jb)
+            }
+        }
+
+        impl<T: $crate::Real> $crate::__approx::AbsDiffEq for $name<T> {
+            type Epsilon = T;
+            fn default_epsilon() -> T {
+                <T as $crate::__approx::AbsDiffEq>::default_epsilon()
+            }
+            fn abs_diff_eq(&self, other: &Self, epsilon: T) -> bool {
+                $crate::Manifold::<{ 0 $(+ $dof)+ }>::minus(self, other).norm() <= epsilon
+            }
+        }
+    };
+}
+
 /// `random` for a bundle: each member samples itself (used by [`bundle!`](macro@crate::bundle)).
 #[cfg(feature = "rand")]
 #[doc(hidden)]

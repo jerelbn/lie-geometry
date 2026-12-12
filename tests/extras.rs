@@ -7,7 +7,7 @@ use approx::AbsDiffEq;
 use common::{assert_close, num_jac_mm, num_jac_mv, rng};
 use lie_geometry::algorithms::{cubic_bspline, cubic_bspline_jac};
 use lie_geometry::prelude::*;
-use nalgebra::{Isometry2, Isometry3, Matrix3, Rotation3, SMatrix, SVector, UnitComplex, UnitQuaternion, Vector2, Vector3};
+use nalgebra::{Isometry2, Isometry3, Matrix2, Matrix3, Rotation3, SMatrix, SVector, UnitComplex, UnitQuaternion, Vector2, Vector3};
 use std::f64::consts::PI;
 
 #[test]
@@ -258,6 +258,29 @@ fn serde_new_groups() {
 
 #[cfg(feature = "serde")]
 #[test]
+fn serde_more_groups() {
+    fn round_trip<G, const N: usize, const D: usize>(x: G)
+    where
+        G: LieGroup<N, D, Scalar = f64> + serde::Serialize + serde::de::DeserializeOwned,
+    {
+        let back: G = serde_json::from_str(&serde_json::to_string(&x).unwrap()).unwrap();
+        assert!(back.is_approx(&x, 1e-12));
+    }
+    let mut r = rng();
+    round_trip(Sim2::<f64>::random(&mut r));
+    round_trip(SOT3::<f64>::random(&mut r));
+    round_trip(Intrinsics::<f64>::random(&mut r));
+    round_trip(Aff2::<f64>::random(&mut r));
+    round_trip(SEK3::<f64, 3, 12>::random(&mut r));
+    round_trip(TwoFrame::<f64, 2, 2, 15>::random(&mut r));
+    assert!(serde_json::from_str::<Intrinsics<f64>>(r#"{"f":[0.0,1.0],"c":[0.0,0.0]}"#).is_err());
+    assert!(serde_json::from_str::<SOT3<f64>>(r#"{"so3":{"q":[0.0,0.0,0.0,1.0]},"s":0.0}"#).is_err());
+    assert!(serde_json::from_str::<Sim2<f64>>(r#"{"t":[0.0,0.0],"so2":{"re":1.0,"im":0.0},"s":-2.0}"#).is_err());
+    assert!(serde_json::from_str::<Aff2<f64>>(r#"{"a":[1.0,0.0,0.0,-1.0],"t":[0.0,0.0]}"#).is_err());
+}
+
+#[cfg(feature = "serde")]
+#[test]
 fn serde_round_trip() {
     let mut r = rng();
     let x = SGal3::<f64>::random(&mut r);
@@ -370,4 +393,111 @@ fn f32_jacobians_new_groups() {
         let (j64, j32) = (TSE23::<f64>::rjac(&tau), TSE23::<f32>::rjac(&tau.map(|v| v as f32)).map(f64::from));
         assert!((j64 - j32).abs().max() < 1e-5, "TSE23 rjac f32 at {scale}");
     }
+}
+
+#[test]
+fn planar_groups() {
+    let mut r = rng();
+    for _ in 0..10 {
+        let p = Vector2::new(0.3, -1.2);
+        let x = Sim2::<f64>::random(&mut r);
+        let h = x.to_matrix() * p.push(1.0);
+        assert_close(&x.act(&p), &h.xy(), 1e-12, "Sim2 act");
+        let sim: nalgebra::Similarity2<f64> = x.into();
+        assert_close(&(sim * nalgebra::Point2::from(p)).coords, &x.act(&p), 1e-12, "Similarity2 action");
+        assert!(Sim2::from(sim).is_approx(&x, 1e-12));
+        let e = SE2::<f64>::random(&mut r);
+        assert_close(&Sim2::from(e).act(&p), &e.act(&p), 1e-12, "Sim2 from SE2");
+        // SE(2) ⊂ Sim(2) ⊂ Aff(2), and the tangents agree on the shared coordinates.
+        let a = Aff2::from(x);
+        assert_close(&a.act(&p), &x.act(&p), 1e-12, "Aff2 from Sim2");
+        assert_close(&a.log().fixed_rows::<4>(0).into_owned(), &x.log(), 1e-9, "Aff2 and Sim2 tangents");
+        assert_close(&Aff2::from(e).log().fixed_rows::<3>(0).into_owned(), &e.log(), 1e-9, "Aff2 and SE2 tangents");
+        assert!(x.cast::<f32>().cast::<f64>().is_approx(&x, 1e-5));
+        let y = Aff2::<f64>::random(&mut r);
+        assert!(y.linear().determinant() > 0.0);
+        assert!(y.cast::<f32>().cast::<f64>().is_approx(&y, 1e-4));
+    }
+    assert!(Aff2::new(Matrix2::new(1.0, 0.0, 0.0, -1.0), Vector2::zeros()).is_none());
+}
+
+#[test]
+fn intrinsics_project_pixels() {
+    let k = Intrinsics::new(500.0, 480.0, 320.0, 240.0);
+    let p = Vector2::new(0.1, -0.2);
+    let px = k.matrix() * p.push(1.0);
+    assert_close(&k.act(&p), &px.xy(), 1e-12, "pixel");
+    assert_eq!(k.act(&p), Vector2::new(370.0, 144.0));
+    // K⁻¹ undoes it.
+    assert_close(&k.inverse().act(&k.act(&p)), &p, 1e-12, "K⁻¹");
+    // Composition is the matrix product.
+    let k2 = Intrinsics::new(0.5, 0.5, 1.0, -1.0);
+    assert_close(&k2.compose(&k).matrix(), &(k2.matrix() * k.matrix()), 1e-12, "K₂K₁");
+    assert!((Intrinsics::<f64>::exp(&k.log()).fx() - 500.0).abs() < 1e-9);
+    assert_eq!(format!("{:.0}", k), "Intrinsics { f: [500, 480], c: [320, 240] }");
+    assert!(k.cast::<f32>().cast::<f64>().is_approx(&k, 1e-6));
+    // On both sides of ψ's series switch at |σ| = 1, rjac matches finite differences.
+    for sigma in [0.999, 1.001, -0.999, -1.001] {
+        let tau = SVector::<f64, 4>::new(0.3, -0.4, sigma, 0.2);
+        let num = common::num_jac_vm(&tau, Intrinsics::<f64>::exp);
+        assert_close(&Intrinsics::rjac(&tau), &num, 1e-6, "Intrinsics rjac at the switch");
+    }
+}
+
+#[test]
+fn sot3_scales_and_rotates() {
+    let mut r = rng();
+    let x = SOT3::<f64>::random(&mut r);
+    let p = Vector3::new(1.0, 2.0, -0.5);
+    assert_close(&x.act(&p), &(x.rotation() * p * x.scale()), 1e-12, "SOT3 act");
+    assert!(((x.act(&p).norm() / p.norm()) - x.scale()).abs() < 1e-12);
+    assert!(format!("{:.1}", SOT3::<f64>::identity()).ends_with("s: 1.0 }"));
+}
+
+lie_geometry::manifold_bundle! {
+    /// Pose, velocity, gravity direction and a bearing.
+    pub struct LioState<T> {
+        pose: SE3<T> [6],
+        vel: Rn<T, 3> [3],
+        gravity: S2<T> [2],
+        bearing: S2<T> [2],
+    }
+}
+
+#[test]
+fn manifold_bundle_jacobians() {
+    let mut r = rng();
+    let sample = |r: &mut common::Rng| LioState {
+        pose: SE3::random(r),
+        vel: Rn::random(r),
+        gravity: S2::random(r),
+        bearing: S2::random(r),
+    };
+    for _ in 0..10 {
+        let (x, y) = (sample(&mut r), sample(&mut r));
+        let d: SVector<f64, 13> = lie_geometry::random::uniform_vector(&mut r) * 0.5;
+        assert!(x.plus(&y.minus(&x)).is_approx(&y, 1e-9), "x ⊕ (y ⊖ x) = y");
+        let (_, jx, jd) = x.plus_jac(&d);
+        assert_close(&jx, &num_jac_mm(&x, |a: &LioState<f64>| a.plus(&d)), 1e-6, "bundle plus_jac x");
+        assert_close(&jd, &common::num_jac_vm(&d, |v| x.plus(v)), 1e-6, "bundle plus_jac δ");
+        let (_, ja, jb) = y.minus_jac(&x);
+        assert_close(&ja, &num_jac_mv(&y, |a: &LioState<f64>| a.minus(&x)), 1e-6, "bundle minus_jac y");
+        assert_close(&jb, &num_jac_mv(&x, |b: &LioState<f64>| y.minus(b)), 1e-6, "bundle minus_jac x");
+        // Members are independent.
+        assert_close(&x.minus(&y).fixed_rows::<2>(9).into_owned(), &x.gravity.minus(&y.gravity), 1e-15, "gravity block");
+    }
+}
+
+#[test]
+fn sek3_and_two_frame_display() {
+    let x = SEK3::<f64, 2, 9>::new(SO3::identity(), SMatrix::<f64, 3, 2>::new(1.0, 4.0, 2.0, 5.0, 3.0, 6.0));
+    assert_eq!(format!("{x:.0}"), "SEK3 { q: [1, 0, 0, 0], v: [[1, 2, 3], [4, 5, 6]] }");
+    assert_eq!(x.vector(1), Vector3::new(4.0, 5.0, 6.0));
+    let t = TwoFrame::<f64, 1, 1, 9>::identity();
+    assert_eq!(format!("{t:.0}"), "TwoFrame { q: [1, 0, 0, 0], world: [[0, 0, 0]], body: [[0, 0, 0]] }");
+    let mut r = rng();
+    let y = TwoFrame::<f64, 2, 2, 15>::random(&mut r);
+    assert!(y.cast::<f32>().cast::<f64>().is_approx(&y, 1e-5));
+    let z = SEK3::<f64, 3, 12>::random(&mut r);
+    assert!(z.cast::<f32>().cast::<f64>().is_approx(&z, 1e-5));
 }

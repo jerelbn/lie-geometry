@@ -226,16 +226,22 @@ pub trait LieGroup<const DOF: usize, const DIM: usize>: Manifold<DOF> + Copy {
 
 /// Implements [`Manifold`] for a group as its right plus and minus, plus the `Mul` (compose and act),
 /// `Add` (right plus) and `Sub` (right minus) operators, `Default` (the identity) and `approx::AbsDiffEq`.
+///
+/// `impl_group_ops!(SE3, 6, 3)` covers a type `SE3<T>`; a type with const parameters is written
+/// `impl_group_ops!([const K: usize, const DOF: usize] SEK3<T, K, DOF>, DOF, 3)`.
 macro_rules! impl_group_ops {
     ($ty:ident, $dof:expr, $dim:expr) => {
-        $crate::traits::impl_manifold_extras!($ty, $dof);
-        impl<T: $crate::Real> Default for $ty<T> {
+        $crate::traits::impl_group_ops!([] $ty<T>, $dof, $dim);
+    };
+    ([$($g:tt)*] $ty:ident<T $(, $p:ident)*>, $dof:expr, $dim:expr) => {
+        $crate::traits::impl_manifold_extras!([$($g)*] $ty<T $(, $p)*>, $dof);
+        impl<T: $crate::Real, $($g)*> Default for $ty<T $(, $p)*> {
             /// The identity.
             fn default() -> Self {
                 $crate::LieGroup::identity()
             }
         }
-        impl<T: $crate::Real> $crate::Manifold<{ $dof }> for $ty<T> {
+        impl<T: $crate::Real, $($g)*> $crate::Manifold<{ $dof }> for $ty<T $(, $p)*> {
             type Scalar = T;
             fn plus(&self, delta: &$crate::Tangent<T, { $dof }>) -> Self {
                 $crate::LieGroup::rplus(self, delta)
@@ -256,25 +262,25 @@ macro_rules! impl_group_ops {
                 $crate::LieGroup::rminus_jac(self, other)
             }
         }
-        impl<T: $crate::Real> core::ops::Mul for $ty<T> {
+        impl<T: $crate::Real, $($g)*> core::ops::Mul for $ty<T $(, $p)*> {
             type Output = Self;
             fn mul(self, rhs: Self) -> Self {
                 $crate::LieGroup::compose(&self, &rhs)
             }
         }
-        impl<T: $crate::Real> core::ops::Mul<nalgebra::SVector<T, { $dim }>> for $ty<T> {
+        impl<T: $crate::Real, $($g)*> core::ops::Mul<nalgebra::SVector<T, { $dim }>> for $ty<T $(, $p)*> {
             type Output = nalgebra::SVector<T, { $dim }>;
             fn mul(self, p: nalgebra::SVector<T, { $dim }>) -> Self::Output {
                 $crate::LieGroup::act(&self, &p)
             }
         }
-        impl<T: $crate::Real> core::ops::Add<nalgebra::SVector<T, { $dof }>> for $ty<T> {
+        impl<T: $crate::Real, $($g)*> core::ops::Add<nalgebra::SVector<T, { $dof }>> for $ty<T $(, $p)*> {
             type Output = Self;
             fn add(self, tau: nalgebra::SVector<T, { $dof }>) -> Self {
                 $crate::LieGroup::rplus(&self, &tau)
             }
         }
-        impl<T: $crate::Real> core::ops::Sub for $ty<T> {
+        impl<T: $crate::Real, $($g)*> core::ops::Sub for $ty<T $(, $p)*> {
             type Output = nalgebra::SVector<T, { $dof }>;
             fn sub(self, rhs: Self) -> Self::Output {
                 $crate::LieGroup::rminus(&self, &rhs)
@@ -288,7 +294,10 @@ pub(crate) use impl_group_ops;
 /// comparison of the stored coefficients, this treats q and −q as the same rotation.
 macro_rules! impl_manifold_extras {
     ($ty:ident, $dof:expr) => {
-        impl<T: $crate::Real> approx::AbsDiffEq for $ty<T> {
+        $crate::traits::impl_manifold_extras!([] $ty<T>, $dof);
+    };
+    ([$($g:tt)*] $ty:ident<T $(, $p:ident)*>, $dof:expr) => {
+        impl<T: $crate::Real, $($g)*> approx::AbsDiffEq for $ty<T $(, $p)*> {
             type Epsilon = T;
             fn default_epsilon() -> T {
                 <T as approx::AbsDiffEq>::default_epsilon()

@@ -2,7 +2,7 @@
 name = "lie-geometry"
 version = "0.1.0"
 edition = "2024"
-description = "Lie groups (SO2, SE2, SO3, SE3, SE_2(3), SGal3, Sim3, SL3, Rn, tangent groups, bundles) and S2 for state estimation"
+description = "Lie groups (SO2, SE2, SO3, SE3, SE_k(3), SGal3, Sim2, Sim3, SL3, Aff2, intrinsics, tangent and two-frame groups, bundles) and S2 for state estimation"
 license = "MIT"
 keywords = ["lie-group", "manifold", "robotics", "slam", "estimation"]
 categories = ["mathematics", "science::robotics"]

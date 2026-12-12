@@ -12,7 +12,7 @@
 //! the Taylor series is evaluated directly, so there is no cancellation for small arguments.
 
 use crate::scalar::{c, Real};
-use nalgebra::SMatrix;
+use nalgebra::{SMatrix, SVector};
 
 type Sq<T, const N: usize> = SMatrix<T, N, N>;
 
@@ -152,6 +152,56 @@ pub(crate) fn logm<T: Real, const N: usize>(x: &Sq<T, N>) -> Sq<T, N> {
         s = id * c::<T>(1.0 / (2 * j + 1) as f64) + z2 * s;
     }
     z * s * (scale * c(2.0))
+}
+
+/// The i-th unit vector.
+pub(crate) fn unit<T: Real, const N: usize>(i: usize) -> SVector<T, N> {
+    let mut e = SVector::<T, N>::zeros();
+    e[i] = T::one();
+    e
+}
+
+/// For a matrix group given by `hat` and `vee`: Ad_X, whose column i is (X Eᵢ X⁻¹)∨.
+pub(crate) fn basis_adj<T: Real, const DOF: usize, const S: usize>(
+    x: &Sq<T, S>,
+    x_inv: &Sq<T, S>,
+    hat: impl Fn(&SVector<T, DOF>) -> Sq<T, S>,
+    vee: impl Fn(&Sq<T, S>) -> SVector<T, DOF>,
+) -> Sq<T, DOF> {
+    let mut m = Sq::<T, DOF>::zeros();
+    for i in 0..DOF {
+        m.set_column(i, &vee(&(x * hat(&unit::<T, DOF>(i)) * x_inv)));
+    }
+    m
+}
+
+/// For a matrix group given by `hat` and `vee`: ad_τ, whose column i is [τ^, Eᵢ]∨.
+pub(crate) fn basis_small_adj<T: Real, const DOF: usize, const S: usize>(
+    tau: &SVector<T, DOF>,
+    hat: impl Fn(&SVector<T, DOF>) -> Sq<T, S>,
+    vee: impl Fn(&Sq<T, S>) -> SVector<T, DOF>,
+) -> Sq<T, DOF> {
+    let a = hat(tau);
+    let mut m = Sq::<T, DOF>::zeros();
+    for i in 0..DOF {
+        let b = hat(&unit::<T, DOF>(i));
+        m.set_column(i, &vee(&(a * b - b * a)));
+    }
+    m
+}
+
+/// For a matrix group given by `hat`: the derivative of X · Exp(δ) · h with respect to δ at δ = 0, whose
+/// column i is X Eᵢ h. With h = [p; 1] this is the Jacobian of the action on homogeneous points.
+pub(crate) fn basis_act_jac<T: Real, const DOF: usize, const S: usize>(
+    x: &Sq<T, S>,
+    h: &SVector<T, S>,
+    hat: impl Fn(&SVector<T, DOF>) -> Sq<T, S>,
+) -> SMatrix<T, S, DOF> {
+    let mut j = SMatrix::<T, S, DOF>::zeros();
+    for i in 0..DOF {
+        j.set_column(i, &(x * (hat(&unit::<T, DOF>(i)) * h)));
+    }
+    j
 }
 
 #[cfg(test)]

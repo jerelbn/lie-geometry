@@ -98,7 +98,7 @@ fn w_coeffs_closed<T: Real>(t2: T, sigma: T) -> (T, T, T) {
 }
 
 /// (e^σ − 1)/σ.
-fn phi_scalar<T: Real>(sigma: T) -> T {
+pub(crate) fn phi_scalar<T: Real>(sigma: T) -> T {
     if sigma.abs() < c(1e-5) {
         T::one() + sigma * (c::<T>(0.5) + sigma / c(6.0))
     } else {

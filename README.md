@@ -15,8 +15,15 @@ robotics](https://arxiv.org/abs/1812.01537)".
 | `SGal3<T>` | SGal(3), Galilean | 10 | R³ (and events) | [ρ; ν; θ; s] |
 | `Sim3<T>` | Sim(3), similarity | 7 | R³ | [ρ; θ; σ], scale e^σ |
 | `SL3<T>` | SL(3), homographies | 8 | R³ (and image points) | affine then projective, see below |
+| `SEK3<T, K, 3 + 3K>` | SE_k(3) | 3 + 3K | R³ | [θ; ρ₁; …; ρ_K] |
+| `TwoFrame<T, K, L, 3 + 3(K + L)>` | two-frame group | 3 + 3(K + L) | R³ | [θ; ρ for each x; ρ for each y] |
+| `Sim2<T>` | Sim(2) | 4 | R² | [ρx, ρy, θ, σ] |
+| `SOT3<T>` | SO(3) × R⁺, scaled rotation | 4 | R³ | [θ; σ] |
+| `Intrinsics<T>` | camera intrinsics (IN) | 4 | R² (normalized → pixels) | [ρx, ρy, σx, σy] |
+| `Aff2<T>` | Aff⁺(2), planar affine | 6 | R² | [ρx, ρy, θ, σ, stretch, shear] |
 | `TangentGroup<G, N, D, 2N>` | G ⋉ 𝔤, tangent group | 2N | as G | [ξ; β] |
-| `bundle!` | products of the above | Σ | stacked | stacked |
+| `bundle!` | products of groups | Σ | stacked | stacked |
+| `manifold_bundle!` | products of manifolds, S² included | Σ | — | stacked |
 | `S2<T>` | S², unit vectors | 2 | — | B(p)ᵀ log_p |
 
 S² is not a Lie group (no continuous group product exists on the sphere), so it implements `Manifold`
@@ -87,6 +94,27 @@ let y = x + SVector::<f64, 18>::repeat(0.1);
 let (d, j_d_y, j_d_x) = y.rminus_jac(&x);
 ```
 
+`SEK3` is SO(3) acting on K vectors that all rotate with it. Use it for InEKF SLAM with landmarks, or for
+contact points on legged robots. SE(3) and SE₂(3) are K = 1 and K = 2 with a different tangent order. `TwoFrame`
+(Barrau and Bonnabel) adds L vectors in the body frame, such as IMU biases, which the right factor rotates:
+(R₁, x, y)(R₂, x′, y′) = (R₁R₂, x + R₁x′, R₂ᵀy + y′). It is isomorphic to SE_{K+L}(3) through y ↦ Ry, so the
+two share Exp, Log and the Jacobians; it differs in the stored state and the error that state induces. Both take
+their DOF as an extra parameter, as the tangent group does.
+
+`manifold_bundle!` is `bundle!` for members that are only manifolds, such as a gravity direction on S² next to a pose:
+
+```rust
+use lie_geometry::{manifold_bundle, Rn, SE3, S2};
+
+manifold_bundle! {
+    pub struct LioState<T> {
+        pose: SE3<T> [6],
+        vel: Rn<T, 3> [3],
+        gravity: S2<T> [2],
+    }
+}
+```
+
 ## Conventions
 
 - **Tangents are plain `SVector<T, DOF>`**, with the translation part first for SE(3).
@@ -105,7 +133,9 @@ Notes:
 
 - Exp and Log of Sim(3) are closed forms. Their coefficients depend on both σ and θ. They are summed from a
   series for σ² + θ² < 1 and taken from closed forms elsewhere.
-- Sim(3)'s Jacobians, SL(3)'s Exp, Log and Jacobians, and the off-diagonal block of the tangent group's Jacobian
+- Sim(2)'s Exp and Log use the same coefficients: in complex form t = φ(σ + iθ) ρ. The intrinsics group is two
+  copies of the affine group of the line, with closed forms throughout. SOT(3)'s blocks are SO(3)'s.
+- Sim(3)'s and Sim(2)'s Jacobians, SL(3)'s and Aff(2)'s Exp, Log and Jacobians, and the off-diagonal block of the tangent group's Jacobian
   have no practical closed form. They are evaluated as the matrix functions φ(±ad_τ), with φ(A) = (e^A − I)/A, by
   scaling and squaring. Near zero this evaluates the Taylor series directly, so it is accurate there too. The
   tangent group's diagonal blocks are G's own closed forms.
@@ -114,12 +144,16 @@ Notes:
   `transform_point` and `transform_point_jac` are the homography on image points. Exp is not surjective onto
   SL(3): Log is NaN for elements with eigenvalues on the negative real axis. `SL3::from_matrix` rescales any
   invertible matrix to unit determinant.
+- Aff(2)'s tangent is hat(τ) = [[σ + a, h − θ, ρx], [h + θ, σ − a, ρy], [0, 0, 0]], so SE(2) and Sim(2) tangents
+  are its first three and four coordinates. Like SL(3), its Log is NaN when A has an eigenvalue on the negative
+  real axis.
+- The intrinsics group acts on normalized image coordinates: (x, y) ↦ (fx x + cx, fy y + cy). It has no skew.
 - The tangent group's `act` is G's action through X. Its matrix form is block-diagonal: G's matrix next to
   [[Ad_X, b], [0, 1]].
 
 - SGal(3)'s `act` on a 3D point is p ↦ R p + t, with time dropped. It is not a group action. Use
   `act_event` for the action on (p, t) events.
-- `Rn`, bundles and the tangent group use a dynamic `DMatrix` for their matrix form, because N + 1 is not a
+- `Rn`, bundles, `SEK3`, `TwoFrame` and the tangent group use a dynamic `DMatrix` for their matrix form, because N + 1 is not a
   stable const generic.
 
 ## Tests
@@ -144,8 +178,8 @@ and, with `--features serde`, serialization.
   dynamic matrices of `Rn` and bundles). Enable `libm` for the floating-point functions.
 - `rand` (default): `LieGroup::random` and the helpers in `lie_geometry::random`.
 - `serde`: `Serialize` and `Deserialize`. Deserializing `SO2`, `SO3` and `S2` normalizes the stored value and
-  rejects zero. `SL3` is rescaled to unit determinant and a singular matrix is rejected. A `Sim3` scale that is not
-  positive is rejected.
+  rejects zero. `SL3` is rescaled to unit determinant and a singular matrix is rejected. A scale (`Sim3`, `Sim2`,
+  `SOT3`) or focal length (`Intrinsics`) that is not positive is rejected, as is an `Aff2` with det A ≤ 0.
 
 ## License
 

@@ -17,7 +17,7 @@
 //! (see the `linalg` module). Exp is not surjective: Log exists only for elements with no eigenvalue on
 //! the negative real axis, and returns NaN for the others. The Jacobians are φ(±ad_τ).
 
-use crate::linalg::{exp_phi, logm, phi};
+use crate::linalg::{basis_act_jac, basis_adj, basis_small_adj, exp_phi, logm, phi};
 use crate::scalar::{c, Real};
 use crate::traits::{impl_group_ops, Jacobian, LieGroup, Tangent};
 use nalgebra::{Matrix2, Matrix3, SMatrix, Vector2, Vector3};
@@ -69,19 +69,9 @@ impl<T: Real> SL3<T> {
         let iw = T::one() / q.z;
         let dpi = SMatrix::<T, 2, 3>::new(iw, T::zero(), -q.x * iw * iw, T::zero(), iw, -q.y * iw * iw);
         let dh = dpi * self.h;
-        let mut jx = SMatrix::<T, 2, 8>::zeros();
-        for i in 0..8 {
-            jx.set_column(i, &(dh * (generator_matrix::<T>(i) * ph)));
-        }
+        let jx = dpi * basis_act_jac(&self.h, &ph, hat8);
         (Vector2::new(q.x * iw, q.y * iw), jx, dh.fixed_view::<2, 2>(0, 0).into_owned())
     }
-}
-
-/// The i-th basis matrix Bᵢ = (eᵢ)^.
-fn generator_matrix<T: Real>(i: usize) -> Matrix3<T> {
-    let mut e = Tangent::<T, 8>::zeros();
-    e[i] = T::one();
-    hat8(&e)
 }
 
 fn hat8<T: Real>(t: &Tangent<T, 8>) -> Matrix3<T> {
@@ -129,11 +119,7 @@ impl<T: Real> LieGroup<8, 3> for SL3<T> {
         self.h * p
     }
     fn act_jac(&self, p: &Vector3<T>) -> (Vector3<T>, SMatrix<T, 3, 8>, Matrix3<T>) {
-        let mut j = SMatrix::<T, 3, 8>::zeros();
-        for i in 0..8 {
-            j.set_column(i, &(self.h * (generator_matrix::<T>(i) * p)));
-        }
-        (self.h * p, j, self.h)
+        (self.h * p, basis_act_jac(&self.h, p, hat8), self.h)
     }
     fn exp(tau: &Tangent<T, 8>) -> Self {
         Self { h: exp_phi(&hat8(tau)).0 }
@@ -143,12 +129,7 @@ impl<T: Real> LieGroup<8, 3> for SL3<T> {
     }
     /// Column i is (H Bᵢ H⁻¹)∨.
     fn adj(&self) -> Jacobian<T, 8> {
-        let hi = self.inverse().h;
-        let mut m = Jacobian::<T, 8>::zeros();
-        for i in 0..8 {
-            m.set_column(i, &vee8(&(self.h * generator_matrix::<T>(i) * hi)));
-        }
-        m
+        basis_adj(&self.h, &self.inverse().h, hat8, vee8)
     }
     fn rjac(tau: &Tangent<T, 8>) -> Jacobian<T, 8> {
         phi(&-Self::small_adj(tau))
@@ -158,13 +139,7 @@ impl<T: Real> LieGroup<8, 3> for SL3<T> {
     }
     /// Column i is [τ^, Bᵢ]∨.
     fn small_adj(tau: &Tangent<T, 8>) -> Jacobian<T, 8> {
-        let a = hat8(tau);
-        let mut m = Jacobian::<T, 8>::zeros();
-        for i in 0..8 {
-            let b = generator_matrix::<T>(i);
-            m.set_column(i, &vee8(&(a * b - b * a)));
-        }
-        m
+        basis_small_adj(tau, hat8, vee8)
     }
     fn hat(tau: &Tangent<T, 8>) -> Matrix3<T> {
         hat8(tau)

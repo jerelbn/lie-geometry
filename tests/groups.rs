@@ -64,6 +64,66 @@ fn tangent_groups() {
     check_group::<TangentGroup<Rn<f64, 2>, 2, 2, 4>, 4, 2>();
 }
 
+#[test]
+fn sek3() {
+    check_group::<SEK3<f64, 0, 3>, 3, 3>();
+    check_group::<SEK3<f64, 1, 6>, 6, 3>();
+    check_group::<SEK3<f64, 2, 9>, 9, 3>();
+    check_group::<SEK3<f64, 4, 15>, 15, 3>();
+    // k = 1 is SE(3) and k = 2 is SE₂(3), with the tangent reordered to [θ; ρ; ν].
+    let mut r = rng();
+    for _ in 0..10 {
+        let tau: SVector<f64, 9> = lie_geometry::random::uniform_vector(&mut r);
+        let (th, rho, nu) = (tau.fixed_rows::<3>(0), tau.fixed_rows::<3>(3), tau.fixed_rows::<3>(6));
+        let x = SEK3::<f64, 2, 9>::exp(&tau);
+        let se23 = SE23::exp(&SVector::<f64, 9>::from_iterator(rho.iter().chain(th.iter()).chain(nu.iter()).copied()));
+        assert_close(&x.vector(0), se23.translation(), 1e-12, "SEK3 position vs SE23");
+        assert_close(&x.vector(1), se23.velocity(), 1e-12, "SEK3 velocity vs SE23");
+        let t6: SVector<f64, 6> = tau.fixed_rows::<6>(0).into_owned();
+        let se3 = SE3::exp(&SVector::<f64, 6>::from_iterator(rho.iter().chain(th.iter()).copied()));
+        assert_close(&SEK3::<f64, 1, 6>::exp(&t6).vector(0), se3.translation(), 1e-12, "SEK3 vs SE3");
+    }
+}
+#[test]
+fn two_frame() {
+    check_group::<TwoFrame<f64, 2, 2, 15>, 15, 3>();
+    check_group::<TwoFrame<f64, 0, 2, 9>, 9, 3>();
+    check_group::<TwoFrame<f64, 1, 0, 6>, 6, 3>();
+    // (R, x, y) ↦ (R, x, R y) is an isomorphism onto SE_{K+L}(3).
+    let mut r = rng();
+    let image = |a: &TwoFrame<f64, 1, 1, 9>| {
+        let mut v = SMatrix::<f64, 3, 2>::zeros();
+        v.set_column(0, &a.world().column(0));
+        v.set_column(1, &(a.rotation() * a.body().column(0)));
+        SEK3::<f64, 2, 9>::new(*a.so3(), v)
+    };
+    for _ in 0..10 {
+        let (a, b) = (TwoFrame::<f64, 1, 1, 9>::random(&mut r), TwoFrame::<f64, 1, 1, 9>::random(&mut r));
+        assert!(image(&a.compose(&b)).is_approx(&image(&a).compose(&image(&b)), 1e-12), "homomorphism");
+        assert_close(&a.log(), &image(&a).log(), 1e-12, "same Log");
+        // Body-frame vectors are rotated by the right factor.
+        let ab = a.compose(&b);
+        assert_close(&ab.body().column(0).into_owned(), &(b.rotation().transpose() * a.body().column(0) + b.body().column(0)), 1e-12, "body-frame product");
+    }
+}
+
+#[test]
+fn sim2() {
+    check_group::<Sim2<f64>, 4, 2>();
+}
+#[test]
+fn sot3() {
+    check_group::<SOT3<f64>, 4, 3>();
+}
+#[test]
+fn intrinsics() {
+    check_group::<Intrinsics<f64>, 4, 2>();
+}
+#[test]
+fn aff2() {
+    check_group::<Aff2<f64>, 6, 2>();
+}
+
 bundle! {
     /// A test bundle of three different groups.
     pub struct Mixed<T> {
@@ -129,6 +189,12 @@ matrix_checks!(sl3_matrix, SL3<f64>, 8, 3);
 matrix_checks!(tse23_matrix, TSE23<f64>, 18, 3);
 matrix_checks!(tsgal3_matrix, TSGal3<f64>, 20, 3);
 matrix_checks!(tso3_matrix, TSO3<f64>, 6, 3);
+matrix_checks!(sim2_matrix, Sim2<f64>, 4, 2);
+matrix_checks!(sot3_matrix, SOT3<f64>, 4, 3);
+matrix_checks!(intrinsics_matrix, Intrinsics<f64>, 4, 2);
+matrix_checks!(aff2_matrix, Aff2<f64>, 6, 2);
+matrix_checks!(sek3_matrix, SEK3<f64, 3, 12>, 12, 3);
+matrix_checks!(two_frame_matrix, TwoFrame<f64, 2, 2, 15>, 15, 3);
 
 #[test]
 fn act_matches_matrix() {
