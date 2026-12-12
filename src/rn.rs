@@ -1,11 +1,14 @@
 //! Rⁿ: the translation group. Tangent = the vector itself.
 
+use simba::scalar::SupersetOf;
 use crate::scalar::Real;
 use crate::traits::{Jacobian, LieGroup, Manifold, Tangent};
 use nalgebra::{DMatrix, SMatrix, SVector};
 
 /// An element of the additive group Rⁿ.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(bound(deserialize = "T: Real + serde::Deserialize<'de>")))]
 pub struct Rn<T: Real, const N: usize>(pub SVector<T, N>);
 
 pub type R1<T> = Rn<T, 1>;
@@ -25,10 +28,13 @@ impl<T: Real, const N: usize> Rn<T, N> {
     pub fn vector(&self) -> &SVector<T, N> {
         &self.0
     }
+    /// The same element with another scalar type, such as `f32` from `f64`.
+    pub fn cast<U: Real + SupersetOf<T>>(&self) -> Rn<U, N> {
+        Rn(self.0.map(nalgebra::convert))
+    }
 }
 
 impl<T: Real, const N: usize> LieGroup<N, N> for Rn<T, N> {
-    type Scalar = T;
     /// The (N+1) × (N+1) homogeneous matrix. Dynamic, because N + 1 cannot be a stable const generic.
     type Matrix = DMatrix<T>;
 
@@ -102,6 +108,13 @@ impl<T: Real, const N: usize> core::ops::Mul for Rn<T, N> {
         self.compose(&rhs)
     }
 }
+impl<T: Real, const N: usize> core::ops::Mul<SVector<T, N>> for Rn<T, N> {
+    type Output = SVector<T, N>;
+    /// The action of a translation on a point, p ↦ p + t.
+    fn mul(self, p: SVector<T, N>) -> SVector<T, N> {
+        self.act(&p)
+    }
+}
 impl<T: Real, const N: usize> core::ops::Add<SVector<T, N>> for Rn<T, N> {
     type Output = Self;
     fn add(self, tau: SVector<T, N>) -> Self {
@@ -112,5 +125,30 @@ impl<T: Real, const N: usize> core::ops::Sub for Rn<T, N> {
     type Output = SVector<T, N>;
     fn sub(self, rhs: Self) -> SVector<T, N> {
         self.0 - rhs.0
+    }
+}
+
+impl<T: Real, const N: usize> Default for Rn<T, N> {
+    /// The identity (zero).
+    fn default() -> Self {
+        Self(SVector::zeros())
+    }
+}
+
+impl<T: Real, const N: usize> approx::AbsDiffEq for Rn<T, N> {
+    type Epsilon = T;
+    fn default_epsilon() -> T {
+        <T as approx::AbsDiffEq>::default_epsilon()
+    }
+    fn abs_diff_eq(&self, other: &Self, epsilon: T) -> bool {
+        (self.0 - other.0).norm() <= epsilon
+    }
+}
+
+impl<T: Real, const N: usize> core::fmt::Display for Rn<T, N> {
+    /// `Rn [x, y, …]`.
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("Rn ")?;
+        crate::fmt::list(f, self.0.as_slice())
     }
 }

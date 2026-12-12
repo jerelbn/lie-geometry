@@ -1,11 +1,13 @@
 //! SO(2): planar rotations, stored as a unit complex number. Tangent = [θ].
 
+use simba::scalar::SupersetOf;
 use crate::scalar::Real;
 use crate::traits::{impl_group_ops, Jacobian, LieGroup, Tangent};
-use nalgebra::{Matrix1, Matrix2, SMatrix, Vector1, Vector2};
+use nalgebra::{Complex, Matrix1, Matrix2, Rotation2, SMatrix, UnitComplex, Vector1, Vector2};
 
 /// A planar rotation, cos θ + i sin θ.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SO2<T: Real> {
     re: T,
     im: T,
@@ -32,10 +34,13 @@ impl<T: Real> SO2<T> {
     pub fn rotation(&self) -> Matrix2<T> {
         Matrix2::new(self.re, -self.im, self.im, self.re)
     }
+    /// The same rotation with another scalar type, such as `f32` from `f64`.
+    pub fn cast<U: Real + SupersetOf<T>>(&self) -> SO2<U> {
+        SO2::from_cos_sin(nalgebra::convert(self.re), nalgebra::convert(self.im))
+    }
 }
 
 impl<T: Real> LieGroup<1, 2> for SO2<T> {
-    type Scalar = T;
     type Matrix = Matrix2<T>;
 
     fn identity() -> Self {
@@ -91,3 +96,33 @@ impl<T: Real> LieGroup<1, 2> for SO2<T> {
 }
 
 impl_group_ops!(SO2, 1, 2);
+
+impl<T: Real> From<UnitComplex<T>> for SO2<T> {
+    fn from(z: UnitComplex<T>) -> Self {
+        Self { re: z.re, im: z.im }
+    }
+}
+impl<T: Real> From<SO2<T>> for UnitComplex<T> {
+    fn from(x: SO2<T>) -> Self {
+        UnitComplex::new_unchecked(Complex::new(x.re, x.im))
+    }
+}
+impl<T: Real> From<Rotation2<T>> for SO2<T> {
+    fn from(r: Rotation2<T>) -> Self {
+        Self::from_cos_sin(r[(0, 0)], r[(1, 0)])
+    }
+}
+impl<T: Real> From<SO2<T>> for Rotation2<T> {
+    fn from(x: SO2<T>) -> Self {
+        Rotation2::from_matrix_unchecked(x.rotation())
+    }
+}
+
+impl<T: Real> core::fmt::Display for SO2<T> {
+    /// `SO2 { θ: θ }`, with θ ∈ (−π, π].
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("SO2 { θ: ")?;
+        core::fmt::Display::fmt(&self.angle(), f)?;
+        f.write_str(" }")
+    }
+}

@@ -1,13 +1,16 @@
 //! SE₂(3): extended poses (rotation, position, velocity), the group of the invariant EKF and of IMU
-//! preintegration. Tangent = [ρ; θ; ν] as in manif.
+//! preintegration. Tangent = [ρ; θ; ν].
 
-use crate::scalar::{se3_q, skew, so3_ljac, so3_ljac_inv, Real};
+use simba::scalar::SupersetOf;
+use crate::scalar::{se3_q_with, skew, so3_ljac, so3_ljac_inv, so3_ljac_inv_with, so3_ljac_with, Angle, Real};
 use crate::so3::SO3;
 use crate::traits::{impl_group_ops, Jacobian, LieGroup, Tangent};
 use nalgebra::{Matrix3, SMatrix, Vector3};
 
 /// An extended pose: orientation, position `t` and velocity `v`. Acts on points as p ↦ R p + t.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(bound(deserialize = "T: Real + serde::Deserialize<'de>")))]
 pub struct SE23<T: Real> {
     t: Vector3<T>,
     so3: SO3<T>,
@@ -30,6 +33,10 @@ impl<T: Real> SE23<T> {
     pub fn velocity(&self) -> &Vector3<T> {
         &self.v
     }
+    /// The same element with another scalar type, such as `f32` from `f64`.
+    pub fn cast<U: Real + SupersetOf<T>>(&self) -> SE23<U> {
+        SE23 { t: self.t.map(nalgebra::convert), so3: self.so3.cast(), v: self.v.map(nalgebra::convert) }
+    }
 }
 
 #[inline]
@@ -43,7 +50,6 @@ fn set3<T: Real, const N: usize>(m: &mut SMatrix<T, N, N>, i: usize, j: usize, b
 }
 
 impl<T: Real> LieGroup<9, 3> for SE23<T> {
-    type Scalar = T;
     /// The 5 × 5 matrix [[R, t, v], [0, 1, 0], [0, 0, 1]].
     type Matrix = SMatrix<T, 5, 5>;
 
@@ -100,12 +106,13 @@ impl<T: Real> LieGroup<9, 3> for SE23<T> {
     }
     fn ljac(tau: &Tangent<T, 9>) -> Jacobian<T, 9> {
         let (rho, theta, nu) = split9(tau);
-        let j = so3_ljac(&theta);
+        let a = Angle::of(&theta);
+        let j = so3_ljac_with(&theta, &a);
         let mut m = Jacobian::<T, 9>::zeros();
         set3(&mut m, 0, 0, &j);
-        set3(&mut m, 0, 1, &se3_q(&rho, &theta));
+        set3(&mut m, 0, 1, &se3_q_with(&rho, &theta, &a));
         set3(&mut m, 1, 1, &j);
-        set3(&mut m, 2, 1, &se3_q(&nu, &theta));
+        set3(&mut m, 2, 1, &se3_q_with(&nu, &theta, &a));
         set3(&mut m, 2, 2, &j);
         m
     }
@@ -114,12 +121,13 @@ impl<T: Real> LieGroup<9, 3> for SE23<T> {
     }
     fn ljac_inv(tau: &Tangent<T, 9>) -> Jacobian<T, 9> {
         let (rho, theta, nu) = split9(tau);
-        let ji = so3_ljac_inv(&theta);
+        let a = Angle::of(&theta);
+        let ji = so3_ljac_inv_with(&theta, &a);
         let mut m = Jacobian::<T, 9>::zeros();
         set3(&mut m, 0, 0, &ji);
-        set3(&mut m, 0, 1, &(-ji * se3_q(&rho, &theta) * ji));
+        set3(&mut m, 0, 1, &(-ji * se3_q_with(&rho, &theta, &a) * ji));
         set3(&mut m, 1, 1, &ji);
-        set3(&mut m, 2, 1, &(-ji * se3_q(&nu, &theta) * ji));
+        set3(&mut m, 2, 1, &(-ji * se3_q_with(&nu, &theta, &a) * ji));
         set3(&mut m, 2, 2, &ji);
         m
     }
@@ -170,3 +178,16 @@ impl<T: Real> LieGroup<9, 3> for SE23<T> {
 }
 
 impl_group_ops!(SE23, 9, 3);
+
+impl<T: Real> core::fmt::Display for SE23<T> {
+    /// `SE23 { t: [x, y, z], q: [w, x, y, z], v: [x, y, z] }`.
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("SE23 { t: ")?;
+        crate::fmt::list(f, self.t.as_slice())?;
+        f.write_str(", q: ")?;
+        crate::fmt::quat(f, self.so3.quaternion())?;
+        f.write_str(", v: ")?;
+        crate::fmt::list(f, self.v.as_slice())?;
+        f.write_str(" }")
+    }
+}

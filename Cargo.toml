@@ -2,15 +2,35 @@
 name = "lie-geometry"
 version = "0.1.0"
 edition = "2024"
-description = "Lie groups (SO2, SE2, SO3, SE3, SE_2(3), SGal3, Rn, bundles) and S2 for state estimation, modeled on manif"
+description = "Lie groups (SO2, SE2, SO3, SE3, SE_2(3), SGal3, Rn, bundles) and S2 for state estimation"
 license = "MIT"
 keywords = ["lie-group", "manifold", "robotics", "slam", "estimation"]
 categories = ["mathematics", "science::robotics"]
 
 [dependencies]
-nalgebra = "0.35"
-rand = { version = "0.10", optional = true }
+approx = { version = "0.5", default-features = false }
+nalgebra = { version = "0.35", default-features = false, features = ["alloc"] }
+rand = { version = "0.10", optional = true, default-features = false }
+simba = { version = "0.10", default-features = false }
+serde = { version = "1", optional = true, default-features = false, features = ["alloc", "derive"] }
+
+[dev-dependencies]
+approx = "0.5"
+rand = { version = "0.10", features = ["std_rng"] }
+serde_json = "1"
 
 [features]
-default = ["rand"]
+default = ["std", "rand"]
+## The standard library. Without it the crate is `no_std` (it still needs `alloc`), and `libm` supplies the
+## floating-point functions.
+std = ["nalgebra/std", "approx/std", "simba/std"]
+libm = ["nalgebra/libm", "simba/libm"]
+## `LieGroup::random` and the helpers in `lie_geometry::random`.
 rand = ["dep:rand"]
+## `Serialize` and `Deserialize` for every type.
+serde = ["dep:serde", "nalgebra/serde-serialize-no-std"]
+
+# The finite-difference checks run generic nalgebra code thousands of times; unoptimized, the suite takes
+# minutes instead of a second. Optimization does not change the floating-point results.
+[profile.test]
+opt-level = 1

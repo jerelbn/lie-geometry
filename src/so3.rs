@@ -1,11 +1,13 @@
 //! SO(3): 3D rotations, stored as a unit quaternion. Tangent = [θx, θy, θz] (rotation vector).
 
-use crate::scalar::{c, sinc, skew, so3_ljac, so3_ljac_inv, Real};
+use simba::scalar::SupersetOf;
+use crate::scalar::{c, skew, so3_ljac, so3_ljac_inv, Angle, Real};
 use crate::traits::{impl_group_ops, Jacobian, LieGroup, Tangent};
 use nalgebra::{Matrix3, Quaternion, Rotation3, UnitQuaternion, Vector3};
 
 /// A 3D rotation.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SO3<T: Real> {
     q: UnitQuaternion<T>,
 }
@@ -14,9 +16,11 @@ impl<T: Real> SO3<T> {
     pub fn from_quaternion(q: UnitQuaternion<T>) -> Self {
         Self { q }
     }
-    /// From an arbitrary rotation matrix (re-orthonormalized through the quaternion).
+    /// From a 3 × 3 matrix that is close to a rotation, such as one that has accumulated rounding error. The
+    /// rotation part is extracted by the iterative method of Müller et al. (nalgebra's `Rotation3::from_matrix`),
+    /// so the result is a proper rotation even when `r` is not orthonormal.
     pub fn from_rotation_matrix(r: &Matrix3<T>) -> Self {
-        Self { q: UnitQuaternion::from_rotation_matrix(&Rotation3::from_matrix_unchecked(*r)) }
+        Self { q: UnitQuaternion::from_rotation_matrix(&Rotation3::from_matrix(r)) }
     }
     pub fn from_rpy(roll: T, pitch: T, yaw: T) -> Self {
         Self { q: UnitQuaternion::from_euler_angles(roll, pitch, yaw) }
@@ -27,14 +31,20 @@ impl<T: Real> SO3<T> {
     pub fn rotation(&self) -> Matrix3<T> {
         *self.q.to_rotation_matrix().matrix()
     }
-    /// Log as an angle and unit axis.
+    /// The rotation angle θ = ‖Log(R)‖ ∈ [0, π].
     pub fn angle(&self) -> T {
-        self.log().norm()
+        let q = self.q.quaternion();
+        c::<T>(2.0) * q.imag().norm().atan2(q.w.abs())
+    }
+    /// The same rotation with another scalar type, such as `f32` from `f64`.
+    pub fn cast<U: Real + SupersetOf<T>>(&self) -> SO3<U> {
+        let q = self.q.quaternion();
+        let cv = nalgebra::convert::<T, U>;
+        SO3 { q: UnitQuaternion::new_normalize(Quaternion::new(cv(q.w), cv(q.i), cv(q.j), cv(q.k))) }
     }
 }
 
 impl<T: Real> LieGroup<3, 3> for SO3<T> {
-    type Scalar = T;
     type Matrix = Matrix3<T>;
 
     fn identity() -> Self {
@@ -54,10 +64,10 @@ impl<T: Real> LieGroup<3, 3> for SO3<T> {
         (r * p, -r * skew(p), r)
     }
     fn exp(tau: &Tangent<T, 3>) -> Self {
-        let half_sq = tau.norm_squared() * c::<T>(0.25);
-        let w = half_sq.sqrt().cos();
-        let v = tau * (c::<T>(0.5) * sinc(half_sq));
-        Self { q: UnitQuaternion::new_normalize(Quaternion::new(w, v.x, v.y, v.z)) }
+        // q = (cos(θ/2), sin(θ/2) θ̂) is unit by construction, up to rounding.
+        let half = Angle::full(tau.norm_squared() * c::<T>(0.25));
+        let v = tau * (c::<T>(0.5) * half.sinc());
+        Self { q: UnitQuaternion::new_unchecked(Quaternion::new(half.cos, v.x, v.y, v.z)) }
     }
     fn log(&self) -> Tangent<T, 3> {
         let q = self.q.quaternion();
@@ -105,3 +115,33 @@ impl<T: Real> LieGroup<3, 3> for SO3<T> {
 }
 
 impl_group_ops!(SO3, 3, 3);
+
+impl<T: Real> From<UnitQuaternion<T>> for SO3<T> {
+    fn from(q: UnitQuaternion<T>) -> Self {
+        Self { q }
+    }
+}
+impl<T: Real> From<SO3<T>> for UnitQuaternion<T> {
+    fn from(x: SO3<T>) -> Self {
+        x.q
+    }
+}
+impl<T: Real> From<Rotation3<T>> for SO3<T> {
+    fn from(r: Rotation3<T>) -> Self {
+        Self { q: UnitQuaternion::from_rotation_matrix(&r) }
+    }
+}
+impl<T: Real> From<SO3<T>> for Rotation3<T> {
+    fn from(x: SO3<T>) -> Self {
+        x.q.to_rotation_matrix()
+    }
+}
+
+impl<T: Real> core::fmt::Display for SO3<T> {
+    /// `SO3 { q: [w, x, y, z] }`.
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("SO3 { q: ")?;
+        crate::fmt::quat(f, &self.q)?;
+        f.write_str(" }")
+    }
+}

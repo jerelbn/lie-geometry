@@ -11,16 +11,11 @@ pub fn uniform_vector<T: Real, R: rand::Rng + ?Sized, const N: usize>(rng: &mut 
 
 /// A uniformly distributed rotation (Shoemake's method).
 pub fn uniform_quaternion<T: Real, R: rand::Rng + ?Sized>(rng: &mut R) -> UnitQuaternion<T> {
-    let (u1, u2, u3): (f64, f64, f64) = (rng.random(), rng.random(), rng.random());
-    let tau = core::f64::consts::TAU;
-    let (a, b) = ((1.0 - u1).sqrt(), u1.sqrt());
-    let q = Quaternion::new(
-        c(b * (tau * u3).cos()),
-        c(a * (tau * u2).sin()),
-        c(a * (tau * u2).cos()),
-        c(b * (tau * u3).sin()),
-    );
-    UnitQuaternion::new_normalize(q)
+    let (u1, u2, u3): (T, T, T) = (c(rng.random()), c(rng.random()), c(rng.random()));
+    let (a, b) = ((T::one() - u1).sqrt(), u1.sqrt());
+    let (s2, c2) = (T::two_pi() * u2).sin_cos();
+    let (s3, c3) = (T::two_pi() * u3).sin_cos();
+    UnitQuaternion::new_normalize(Quaternion::new(b * c3, a * s2, a * c2, b * s3))
 }
 
 /// An angle uniform in [−π, π).

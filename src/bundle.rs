@@ -1,4 +1,4 @@
-//! Bundles: products of groups (manif's `Bundle`), declared with the [`bundle!`](macro@crate::bundle) macro.
+//! Bundles: products of groups, declared with the [`bundle!`](macro@crate::bundle) macro.
 //!
 //! A bundle's tangent is the concatenation of its members' tangents, and its Jacobians are block-diagonal.
 //! It acts on the concatenation of its members' points.
@@ -18,11 +18,16 @@
 ///     }
 /// }
 /// let x = PoseVel::<f64>::identity();
-/// let y = x.plus(&nalgebra::SVector::<f64, 9>::repeat(0.1));
-/// assert!((y.minus(&x) - nalgebra::SVector::<f64, 9>::repeat(0.1)).norm() < 1e-12);
+/// let d = lie_geometry::Tangent::<f64, 9>::repeat(0.1);
+/// let y = x.plus(&d);
+/// assert!((y.minus(&x) - d).norm() < 1e-12);
 /// ```
 ///
-/// The bundle's matrix representation is block-diagonal and dynamic (`DMatrix`).
+/// The generated code reaches nalgebra, approx and rand through this crate, so the calling crate does not need
+/// to depend on them. The bundle's matrix representation is block-diagonal and dynamic (`DMatrix`). With the `rand` feature,
+/// `random` samples each member with its own sampler (uniform rotations, for example). The macro also
+/// implements `Default` (the identity) and `approx::AbsDiffEq`. Attributes on the struct, such as
+/// `#[derive(serde::Serialize)]`, are passed through.
 #[macro_export]
 macro_rules! bundle {
     (
@@ -38,8 +43,7 @@ macro_rules! bundle {
         }
 
         impl<T: $crate::Real> $crate::LieGroup<{ 0 $(+ $dof)+ }, { 0 $(+ $dim)+ }> for $name<T> {
-            type Scalar = T;
-            type Matrix = nalgebra::DMatrix<T>;
+            type Matrix = $crate::__nalgebra::DMatrix<T>;
 
             fn identity() -> Self {
                 Self { $( $field: <$ty as $crate::LieGroup<$dof, $dim>>::identity(), )+ }
@@ -50,11 +54,11 @@ macro_rules! bundle {
             fn compose(&self, o: &Self) -> Self {
                 Self { $( $field: $crate::LieGroup::<$dof, $dim>::compose(&self.$field, &o.$field), )+ }
             }
-            fn act(&self, p: &nalgebra::SVector<T, { 0 $(+ $dim)+ }>) -> nalgebra::SVector<T, { 0 $(+ $dim)+ }> {
-                let mut out = nalgebra::SVector::<T, { 0 $(+ $dim)+ }>::zeros();
+            fn act(&self, p: &$crate::__nalgebra::SVector<T, { 0 $(+ $dim)+ }>) -> $crate::__nalgebra::SVector<T, { 0 $(+ $dim)+ }> {
+                let mut out = $crate::__nalgebra::SVector::<T, { 0 $(+ $dim)+ }>::zeros();
                 let mut i = 0usize;
                 $(
-                    let pi: nalgebra::SVector<T, $dim> = p.fixed_rows::<$dim>(i).into();
+                    let pi: $crate::__nalgebra::SVector<T, $dim> = p.fixed_rows::<$dim>(i).into();
                     out.fixed_rows_mut::<$dim>(i).copy_from(&$crate::LieGroup::<$dof, $dim>::act(&self.$field, &pi));
                     i += $dim;
                 )+
@@ -63,18 +67,18 @@ macro_rules! bundle {
             }
             fn act_jac(
                 &self,
-                p: &nalgebra::SVector<T, { 0 $(+ $dim)+ }>,
+                p: &$crate::__nalgebra::SVector<T, { 0 $(+ $dim)+ }>,
             ) -> (
-                nalgebra::SVector<T, { 0 $(+ $dim)+ }>,
-                nalgebra::SMatrix<T, { 0 $(+ $dim)+ }, { 0 $(+ $dof)+ }>,
-                nalgebra::SMatrix<T, { 0 $(+ $dim)+ }, { 0 $(+ $dim)+ }>,
+                $crate::__nalgebra::SVector<T, { 0 $(+ $dim)+ }>,
+                $crate::__nalgebra::SMatrix<T, { 0 $(+ $dim)+ }, { 0 $(+ $dof)+ }>,
+                $crate::__nalgebra::SMatrix<T, { 0 $(+ $dim)+ }, { 0 $(+ $dim)+ }>,
             ) {
-                let mut out = nalgebra::SVector::<T, { 0 $(+ $dim)+ }>::zeros();
-                let mut jx = nalgebra::SMatrix::<T, { 0 $(+ $dim)+ }, { 0 $(+ $dof)+ }>::zeros();
-                let mut jp = nalgebra::SMatrix::<T, { 0 $(+ $dim)+ }, { 0 $(+ $dim)+ }>::zeros();
+                let mut out = $crate::__nalgebra::SVector::<T, { 0 $(+ $dim)+ }>::zeros();
+                let mut jx = $crate::__nalgebra::SMatrix::<T, { 0 $(+ $dim)+ }, { 0 $(+ $dof)+ }>::zeros();
+                let mut jp = $crate::__nalgebra::SMatrix::<T, { 0 $(+ $dim)+ }, { 0 $(+ $dim)+ }>::zeros();
                 let (mut i, mut k) = (0usize, 0usize);
                 $(
-                    let pi: nalgebra::SVector<T, $dim> = p.fixed_rows::<$dim>(i).into();
+                    let pi: $crate::__nalgebra::SVector<T, $dim> = p.fixed_rows::<$dim>(i).into();
                     let (o, a, b) = $crate::LieGroup::<$dof, $dim>::act_jac(&self.$field, &pi);
                     out.fixed_rows_mut::<$dim>(i).copy_from(&o);
                     jx.fixed_view_mut::<$dim, $dof>(i, k).copy_from(&a);
@@ -123,18 +127,19 @@ macro_rules! bundle {
             fn small_adj(tau: &$crate::Tangent<T, { 0 $(+ $dof)+ }>) -> $crate::Jacobian<T, { 0 $(+ $dof)+ }> {
                 $crate::bundle!(@blockdiag T, tau, small_adj, $( $ty [$dof, $dim] ),+)
             }
-            fn hat(tau: &$crate::Tangent<T, { 0 $(+ $dof)+ }>) -> nalgebra::DMatrix<T> {
-                let mut parts = Vec::new();
+            fn hat(tau: &$crate::Tangent<T, { 0 $(+ $dof)+ }>) -> $crate::__nalgebra::DMatrix<T> {
                 let mut k = 0usize;
-                $(
-                    parts.push($crate::bundle::to_dmatrix(&<$ty as $crate::LieGroup<$dof, $dim>>::hat(
-                        &tau.fixed_rows::<$dof>(k).into())));
-                    k += $dof;
-                )+
+                let parts = [$(
+                    {
+                        let h = <$ty as $crate::LieGroup<$dof, $dim>>::hat(&tau.fixed_rows::<$dof>(k).into());
+                        k += $dof;
+                        $crate::bundle::to_dmatrix(&h)
+                    },
+                )+];
                 let _ = k;
                 $crate::bundle::block_diag(&parts)
             }
-            fn vee(m: &nalgebra::DMatrix<T>) -> $crate::Tangent<T, { 0 $(+ $dof)+ }> {
+            fn vee(m: &$crate::__nalgebra::DMatrix<T>) -> $crate::Tangent<T, { 0 $(+ $dof)+ }> {
                 let mut out = $crate::Tangent::<T, { 0 $(+ $dof)+ }>::zeros();
                 let (mut r, mut k) = (0usize, 0usize);
                 $(
@@ -149,13 +154,31 @@ macro_rules! bundle {
                 let _ = (r, k);
                 out
             }
-            fn to_matrix(&self) -> nalgebra::DMatrix<T> {
+            fn to_matrix(&self) -> $crate::__nalgebra::DMatrix<T> {
                 $crate::bundle::block_diag(&[
                     $( $crate::bundle::to_dmatrix(&$crate::LieGroup::<$dof, $dim>::to_matrix(&self.$field)), )+
                 ])
             }
             fn normalize(&mut self) {
                 $( $crate::LieGroup::<$dof, $dim>::normalize(&mut self.$field); )+
+            }
+            $crate::__bundle_random!($( $field : $ty [$dof, $dim] ),+);
+        }
+
+        impl<T: $crate::Real> Default for $name<T> {
+            /// The identity.
+            fn default() -> Self {
+                $crate::LieGroup::identity()
+            }
+        }
+
+        impl<T: $crate::Real> $crate::__approx::AbsDiffEq for $name<T> {
+            type Epsilon = T;
+            fn default_epsilon() -> T {
+                <T as $crate::__approx::AbsDiffEq>::default_epsilon()
+            }
+            fn abs_diff_eq(&self, other: &Self, epsilon: T) -> bool {
+                $crate::Manifold::<{ 0 $(+ $dof)+ }>::minus(self, other).norm() <= epsilon
             }
         }
 
@@ -189,6 +212,26 @@ macro_rules! bundle {
         let _ = k;
         m
     }};
+}
+
+/// `random` for a bundle: each member samples itself (used by [`bundle!`](macro@crate::bundle)).
+#[cfg(feature = "rand")]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __bundle_random {
+    ($( $field:ident : $ty:ty [ $dof:literal, $dim:literal ] ),+) => {
+        fn random<R: $crate::__rand::Rng + ?Sized>(rng: &mut R) -> Self {
+            Self { $( $field: <$ty as $crate::LieGroup<$dof, $dim>>::random(rng), )+ }
+        }
+    };
+}
+
+/// Without the `rand` feature there is no `random` to implement.
+#[cfg(not(feature = "rand"))]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __bundle_random {
+    ($($t:tt)*) => {};
 }
 
 use nalgebra::{DMatrix, Dim, Matrix, RawStorage, RawStorageMut};

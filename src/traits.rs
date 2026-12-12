@@ -2,14 +2,13 @@
 //!
 //! * [`Manifold`]: anything with a DOF-dimensional retraction ⊕ and its inverse ⊖, with Jacobians. Every
 //!   group implements it, and so does the non-group [`S2`](crate::S2).
-//! * [`LieGroup`]: a matrix Lie group, with the API of manif: `inverse`, `compose`, `act`, `exp`/`log`,
+//! * [`LieGroup`]: a matrix Lie group: `inverse`, `compose`, `act`, `exp`/`log`,
 //!   `adj`, the right and left `plus`/`minus`, `between`, and the right and left Jacobians.
 //!
 //! Tangent vectors are plain `nalgebra::SVector<T, DOF>`, so they flow straight into solvers and generated
-//! code. Each group documents its tangent layout (for example SE(3) is [ρ; θ], translation part first, as in
-//! manif).
+//! code. Each group documents its tangent layout (for example SE(3) is [ρ; θ], translation part first).
 //!
-//! Jacobians follow manif and Solà et al., "A micro Lie theory for state estimation in robotics" (2018):
+//! Jacobians follow Solà et al., "A micro Lie theory for state estimation in robotics" (2018):
 //! they are taken with respect to *right* (local) perturbations, X ⊕ δ = X·Exp(δ), on both the input and
 //! the output. The `*_jac` methods return the result first and then one Jacobian per argument, in argument
 //! order.
@@ -49,8 +48,10 @@ pub trait Manifold<const DOF: usize>: Clone + Debug {
 }
 
 /// A Lie group with DOF degrees of freedom that acts on DIM-dimensional points.
-pub trait LieGroup<const DOF: usize, const DIM: usize>: Copy + Debug {
-    type Scalar: Real;
+///
+/// Every Lie group is a [`Manifold`] whose ⊕ and ⊖ are the right plus and minus, and takes its `Scalar` from
+/// it, so generic code can write `G::Scalar` with both traits in scope.
+pub trait LieGroup<const DOF: usize, const DIM: usize>: Manifold<DOF> + Copy {
     /// The square matrix representation of the group and of its Lie algebra.
     type Matrix: Clone + Debug;
 
@@ -125,7 +126,8 @@ pub trait LieGroup<const DOF: usize, const DIM: usize>: Copy + Debug {
     }
     /// X ⊕ τ, d/dX = Ad_{Exp(τ)}⁻¹, d/dτ = Jr(τ).
     fn rplus_jac(&self, tau: &Tangent<Self::Scalar, DOF>) -> (Self, Jacobian<Self::Scalar, DOF>, Jacobian<Self::Scalar, DOF>) {
-        (self.rplus(tau), Self::exp(&-tau).adj(), Self::rjac(tau))
+        let e = Self::exp(tau);
+        (self.compose(&e), e.inverse().adj(), Self::rjac(tau))
     }
     /// Left plus τ ⊕ X = Exp(τ) · X.
     fn lplus(&self, tau: &Tangent<Self::Scalar, DOF>) -> Self {
@@ -140,9 +142,14 @@ pub trait LieGroup<const DOF: usize, const DIM: usize>: Copy + Debug {
         other.inverse().compose(self).log()
     }
     /// Y ⊖ X, d/dY = Jr⁻¹(τ), d/dX = −Jl⁻¹(τ).
+    ///
+    /// Jl⁻¹(τ) is computed as Jr⁻¹(τ) Ad_{Exp(τ)}⁻¹ with Exp(τ) = X⁻¹Y, which needs no second Jacobian.
     fn rminus_jac(&self, other: &Self) -> (Tangent<Self::Scalar, DOF>, Jacobian<Self::Scalar, DOF>, Jacobian<Self::Scalar, DOF>) {
-        let tau = self.rminus(other);
-        (tau, Self::rjac_inv(&tau), -Self::ljac_inv(&tau))
+        let d = other.inverse().compose(self);
+        let tau = d.log();
+        let jr_inv = Self::rjac_inv(&tau);
+        let jl_inv = jr_inv * d.inverse().adj();
+        (tau, jr_inv, -jl_inv)
     }
     /// Left minus Y ⊖ X = Log(Y · X⁻¹), with `self` = Y.
     fn lminus(&self, other: &Self) -> Tangent<Self::Scalar, DOF> {
@@ -192,9 +199,16 @@ pub trait LieGroup<const DOF: usize, const DIM: usize>: Copy + Debug {
 }
 
 /// Implements [`Manifold`] for a group as its right plus and minus, plus the `Mul` (compose and act),
-/// `Add` (right plus) and `Sub` (right minus) operators.
+/// `Add` (right plus) and `Sub` (right minus) operators, `Default` (the identity) and `approx::AbsDiffEq`.
 macro_rules! impl_group_ops {
     ($ty:ident, $dof:expr, $dim:expr) => {
+        $crate::traits::impl_manifold_extras!($ty, $dof);
+        impl<T: $crate::Real> Default for $ty<T> {
+            /// The identity.
+            fn default() -> Self {
+                $crate::LieGroup::identity()
+            }
+        }
         impl<T: $crate::Real> $crate::Manifold<{ $dof }> for $ty<T> {
             type Scalar = T;
             fn plus(&self, delta: &$crate::Tangent<T, { $dof }>) -> Self {
@@ -243,3 +257,20 @@ macro_rules! impl_group_ops {
     };
 }
 pub(crate) use impl_group_ops;
+
+/// Implements `approx::AbsDiffEq` for a manifold: two points are equal within ε when ‖a ⊖ b‖ ≤ ε. Unlike a
+/// comparison of the stored coefficients, this treats q and −q as the same rotation.
+macro_rules! impl_manifold_extras {
+    ($ty:ident, $dof:expr) => {
+        impl<T: $crate::Real> approx::AbsDiffEq for $ty<T> {
+            type Epsilon = T;
+            fn default_epsilon() -> T {
+                <T as approx::AbsDiffEq>::default_epsilon()
+            }
+            fn abs_diff_eq(&self, other: &Self, epsilon: T) -> bool {
+                $crate::Manifold::<{ $dof }>::minus(self, other).norm() <= epsilon
+            }
+        }
+    };
+}
+pub(crate) use impl_manifold_extras;

@@ -1,8 +1,8 @@
 # lie-geometry
 
-Lie groups and manifolds for state estimation, in pure Rust on [nalgebra](https://nalgebra.org). The API and
-conventions follow [manif](https://github.com/artivis/manif) and Solà et al., "[A micro Lie theory for state
-estimation in robotics](https://arxiv.org/abs/1812.01537)".
+Lie groups and manifolds for state estimation, in pure Rust on [nalgebra](https://nalgebra.org). The
+conventions follow Solà et al., "[A micro Lie theory for state estimation in
+robotics](https://arxiv.org/abs/1812.01537)".
 
 | Type | Group | DOF | Acts on | Tangent layout |
 | --- | --- | --- | --- | --- |
@@ -40,7 +40,20 @@ Every group has `identity`, `inverse`, `compose`, `act`, `exp`, `log`, `adj`, `r
 inverses (`rjac`, `ljac`, `rjac_inv`, `ljac_inv`), and a `*_jac` variant of each operation that returns the result
 followed by one Jacobian per argument. The operators are `*` (compose, act), `+` (right plus) and `-` (right minus).
 
-Products of groups:
+Every type also has:
+
+- `Default` (the identity).
+- `Display`, which honors precision, as in `{:.3}`.
+- `cast::<U>()` to another scalar type.
+- `approx::AbsDiffEq`, with a ≈ b when ‖a ⊖ b‖ ≤ ε, so q and −q compare equal.
+- Conversions to and from nalgebra: `UnitQuaternion` and `Rotation3` for `SO3`, `UnitComplex` and `Rotation2` for
+  `SO2`, `Isometry3` for `SE3`, `Isometry2` for `SE2`.
+
+`algorithms` has the bi-invariant mean, slerp and the cumulative cubic B-spline. `cubic_bspline_jac` also returns
+the spline's body-frame velocity and acceleration, and the Jacobians of the value, velocity and acceleration
+with respect to the four control points.
+
+Products of groups (the macro needs no nalgebra dependency in the calling crate):
 
 ```rust
 use lie_geometry::{bundle, Rn, SE3};
@@ -57,21 +70,22 @@ bundle! {
 
 ## Conventions
 
-- **Tangents are plain `SVector<T, DOF>`**, laid out as in manif (translation part first for SE(3)).
+- **Tangents are plain `SVector<T, DOF>`**, with the translation part first for SE(3).
 - **Jacobians are right Jacobians.** Inputs and outputs are perturbed on the right, X ⊕ δ = X · Exp(δ).
 - **Generic scalar.** Everything is generic over `T: nalgebra::RealField + Copy`, so `f32`, `f64`, and dual
   numbers work.
-- **Accurate near zero.** Every θ-dependent coefficient, such as (θ − sin θ)/θ³, is evaluated from an
-  8-term Taylor series in θ² below θ = 0.5 and from its closed form above that. Closed forms on their own lose
-  precision to cancellation near zero, badly so for the SGal(3) Jacobian, which divides by θ⁶. The series
-  coefficients were generated with SymPy.
+- **Accurate near zero.** Every θ-dependent coefficient, such as (θ − sin θ)/θ³, is evaluated from its Taylor
+  series in θ² for small θ and from its closed form above a threshold. Closed forms on their own lose precision
+  to cancellation near zero, badly so for the SGal(3) Jacobian, which divides by θ⁶. The threshold is set for
+  each coefficient where its closed form comes within about 10 ulp of the exact value: θ = 0.5 for the
+  low-order coefficients, 1.0 for those that divide by θ⁴, and 1.5 for those that divide by θ⁵ or θ⁶. This keeps
+  `f32` accurate too. [`tools/series.py`](tools/series.py) generates the series with exact rational arithmetic
+  and, with `--check`, measures the closed forms' errors.
 
-Differences from manif:
+Notes:
 
-- SGal(3)'s `act` on a 3D point matches manif (p ↦ R p + t, time dropped), but it is not a group action. Use
+- SGal(3)'s `act` on a 3D point is p ↦ R p + t, with time dropped. It is not a group action. Use
   `act_event` for the action on (p, t) events.
-- The small-angle constants of three SGal(3) Jacobian coefficients are the true limits of the closed forms (1/40,
-  1/60, 1/144). manif uses 1/24, 1/10 and 1/240, but only for θ below about 5e-6, where they hardly matter.
 - `Rn` and bundles use a dynamic `DMatrix` for their matrix form, because N + 1 is not a stable const generic.
 
 ## Tests
@@ -79,14 +93,22 @@ Differences from manif:
 `cargo test` checks each group as follows:
 
 - Every Jacobian of every operation against central finite differences, at tangent magnitudes from 1e-9 to 2.9
-  rad, which covers both sides of the series/closed-form switch.
+  rad, which covers both sides of every series/closed-form switch.
+- Each coefficient's series against its closed form at the switch, and in `f32` against `f64`.
 - The group axioms.
 - `Exp = expm(hat)`, `Ad = X hat X⁻¹` and `ad = [hat, hat]` on the matrix representation.
 - `Jl = Ad Jr` and round trips.
 
+It also checks logs near θ = π, S² near its basis switch, B-spline derivatives and Jacobians, conversions, casts
+and, with `--features serde`, serialization.
+
 ## Features
 
+- `std` (default): the standard library. Without it the crate is `no_std` but still needs `alloc` (for the
+  dynamic matrices of `Rn` and bundles). Enable `libm` for the floating-point functions.
 - `rand` (default): `LieGroup::random` and the helpers in `lie_geometry::random`.
+- `serde`: `Serialize` and `Deserialize`. Deserializing `SO2`, `SO3` and `S2` normalizes the stored value and
+  rejects zero.
 
 ## License
 

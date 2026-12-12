@@ -68,10 +68,11 @@ pub fn assert_close<const R: usize, const C: usize>(a: &SMatrix<f64, R, C>, b: &
     assert!(err < tol, "{what}: max error {err:e}\nanalytic {a:.6}numeric {b:.6}");
 }
 
-/// Tangent vectors of several magnitudes: deep in the series branch, at its edge, and in the closed form.
+/// Tangent vectors of several magnitudes: deep in the series branch, on both sides of each series/closed-form
+/// switch (θ = 0.5, 1.0 and 1.5), and in the closed form.
 pub fn tangents<const N: usize>(rng: &mut Rng) -> Vec<SVector<f64, N>> {
     let mut out = vec![SVector::zeros()];
-    for scale in [1e-9, 1e-5, 1e-2, 0.3, 0.49, 0.51, 1.0, 2.0, 2.9] {
+    for scale in [1e-9, 1e-5, 1e-2, 0.3, 0.49, 0.51, 0.99, 1.01, 1.49, 1.51, 2.0, 2.9] {
         for _ in 0..3 {
             let v: SVector<f64, N> = lie_geometry::random::uniform_vector(rng);
             out.push(v.normalize() * scale);

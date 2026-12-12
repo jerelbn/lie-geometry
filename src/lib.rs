@@ -1,5 +1,5 @@
-//! Lie groups and manifolds for state estimation, in pure Rust, modeled on
-//! [manif](https://github.com/artivis/manif).
+//! Lie groups and manifolds for state estimation, in pure Rust, following Solà et al., "[A micro Lie theory
+//! for state estimation in robotics](https://arxiv.org/abs/1812.01537)" (2018).
 //!
 //! | Type | Group | DOF | Acts on | Tangent layout |
 //! | --- | --- | --- | --- | --- |
@@ -26,18 +26,24 @@
 //!
 //! See [`traits`] for the conventions.
 
+#![cfg_attr(not(feature = "std"), no_std)]
 #![allow(clippy::type_complexity)] // (result, J, J) tuples are the API convention
+
+extern crate alloc;
 
 pub mod algorithms;
 pub mod bundle;
 #[cfg(feature = "rand")]
 pub mod random;
+mod fmt;
 mod rn;
 mod s2;
 pub mod scalar;
 mod se2;
 mod se23;
 mod se3;
+#[cfg(feature = "serde")]
+mod serde_impl;
 mod sgal3;
 mod so2;
 mod so3;
@@ -53,6 +59,15 @@ pub use sgal3::SGal3;
 pub use so2::SO2;
 pub use so3::SO3;
 pub use traits::{Jacobian, LieGroup, Manifold, Tangent};
+
+// Paths used by the `bundle!` macro in the caller's crate.
+#[doc(hidden)]
+pub use approx as __approx;
+#[doc(hidden)]
+pub use nalgebra as __nalgebra;
+#[cfg(feature = "rand")]
+#[doc(hidden)]
+pub use rand as __rand;
 
 /// `use lie_geometry::prelude::*;` brings in the traits and every type.
 pub mod prelude {

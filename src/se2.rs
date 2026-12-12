@@ -1,12 +1,15 @@
 //! SE(2): planar rigid motions. Tangent = [ρx, ρy, θ].
 
-use crate::scalar::{one_minus_cos, sinc, theta_minus_sin, Real};
+use simba::scalar::SupersetOf;
+use crate::scalar::{Angle, Real};
 use crate::so2::SO2;
 use crate::traits::{impl_group_ops, Jacobian, LieGroup, Tangent};
-use nalgebra::{Matrix2, Matrix3, SMatrix, Vector2, Vector3};
+use nalgebra::{Isometry2, Matrix2, Matrix3, SMatrix, Translation2, Vector2, Vector3};
 
 /// A planar rigid motion: rotation `so2` then translation `t` (p ↦ R p + t).
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(bound(deserialize = "T: Real + serde::Deserialize<'de>")))]
 pub struct SE2<T: Real> {
     t: Vector2<T>,
     so2: SO2<T>,
@@ -32,15 +35,18 @@ impl<T: Real> SE2<T> {
         self.so2.angle()
     }
 
+    /// The same motion with another scalar type, such as `f32` from `f64`.
+    pub fn cast<U: Real + SupersetOf<T>>(&self) -> SE2<U> {
+        SE2 { t: self.t.map(nalgebra::convert), so2: self.so2.cast() }
+    }
+
     /// V(θ) = [[A, −B], [B, A]] with A = sin θ/θ, B = (1 − cos θ)/θ: t = V(θ) ρ.
-    fn v_coeffs(theta: T) -> (T, T) {
-        let t2 = theta * theta;
-        (sinc(t2), theta * one_minus_cos(t2))
+    fn v_coeffs(theta: T, a: &Angle<T>) -> (T, T) {
+        (a.sinc(), theta * a.one_minus_cos())
     }
 }
 
 impl<T: Real> LieGroup<3, 2> for SE2<T> {
-    type Scalar = T;
     type Matrix = Matrix3<T>;
 
     fn identity() -> Self {
@@ -64,15 +70,19 @@ impl<T: Real> LieGroup<3, 2> for SE2<T> {
         (r * p + self.t, j, r)
     }
     fn exp(tau: &Tangent<T, 3>) -> Self {
-        let (a, b) = Self::v_coeffs(tau[2]);
+        let th = tau[2];
+        let ang = Angle::from_theta(th);
+        let (a, b) = Self::v_coeffs(th, &ang);
+        // The angle holds sin |θ|.
+        let sin = if th < T::zero() { -ang.sin } else { ang.sin };
         Self {
             t: Vector2::new(a * tau[0] - b * tau[1], b * tau[0] + a * tau[1]),
-            so2: SO2::from_angle(tau[2]),
+            so2: SO2::from_cos_sin(ang.cos, sin),
         }
     }
     fn log(&self) -> Tangent<T, 3> {
         let theta = self.angle();
-        let (a, b) = Self::v_coeffs(theta);
+        let (a, b) = Self::v_coeffs(theta, &Angle::new(theta * theta));
         let d = a * a + b * b;
         Vector3::new((a * self.t.x + b * self.t.y) / d, (-b * self.t.x + a * self.t.y) / d, theta)
     }
@@ -86,9 +96,9 @@ impl<T: Real> LieGroup<3, 2> for SE2<T> {
     }
     fn rjac(tau: &Tangent<T, 3>) -> Jacobian<T, 3> {
         let (x, y, th) = (tau[0], tau[1], tau[2]);
-        let t2 = th * th;
-        let (a, b) = Self::v_coeffs(th);
-        let (omc, tms) = (one_minus_cos(t2), th * theta_minus_sin(t2));
+        let ang = Angle::new(th * th);
+        let (a, b) = Self::v_coeffs(th, &ang);
+        let (omc, tms) = (ang.one_minus_cos(), th * ang.theta_minus_sin());
         Matrix3::new(
             a, b, x * tms - y * omc,
             -b, a, x * omc + y * tms,
@@ -134,3 +144,25 @@ impl<T: Real> LieGroup<3, 2> for SE2<T> {
 }
 
 impl_group_ops!(SE2, 3, 2);
+
+impl<T: Real> From<Isometry2<T>> for SE2<T> {
+    fn from(x: Isometry2<T>) -> Self {
+        Self { t: x.translation.vector, so2: SO2::from(x.rotation) }
+    }
+}
+impl<T: Real> From<SE2<T>> for Isometry2<T> {
+    fn from(x: SE2<T>) -> Self {
+        Isometry2::from_parts(Translation2::from(x.t), x.so2.into())
+    }
+}
+
+impl<T: Real> core::fmt::Display for SE2<T> {
+    /// `SE2 { t: [x, y], θ: θ }`.
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("SE2 { t: ")?;
+        crate::fmt::list(f, self.t.as_slice())?;
+        f.write_str(", θ: ")?;
+        core::fmt::Display::fmt(&self.angle(), f)?;
+        f.write_str(" }")
+    }
+}
