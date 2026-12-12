@@ -124,6 +124,27 @@ fn aff2() {
     check_group::<Aff2<f64>, 6, 2>();
 }
 
+#[test]
+fn two_frame2() {
+    check_group::<TwoFrame2<f64, 2, 1, 7>, 7, 2>();
+    check_group::<TwoFrame2<f64, 0, 2, 5>, 5, 2>();
+    check_group::<SEK2<f64, 3, 7>, 7, 2>();
+    check_group::<SEK2<f64, 1, 3>, 3, 2>();
+    let mut r = rng();
+    for _ in 0..10 {
+        // K = 1, L = 0 is SE(2) with the tangent reordered to [θ; ρ].
+        let tau: SVector<f64, 3> = lie_geometry::random::uniform_vector(&mut r);
+        let x = SEK2::<f64, 1, 3>::exp(&tau);
+        let y = SE2::exp(&SVector::<f64, 3>::new(tau[1], tau[2], tau[0]));
+        assert_close(&x.world().column(0).into_owned(), y.translation(), 1e-12, "SEK2 vs SE2");
+        // The body-frame product of Eq. (10).
+        let (a, b) = (TwoFrame2::<f64, 1, 1, 5>::random(&mut r), TwoFrame2::<f64, 1, 1, 5>::random(&mut r));
+        let ab = a.compose(&b);
+        let expect = b.rotation().transpose() * a.body().column(0) + b.body().column(0);
+        assert_close(&ab.body().column(0).into_owned(), &expect, 1e-12, "planar body-frame product");
+    }
+}
+
 bundle! {
     /// A test bundle of three different groups.
     pub struct Mixed<T> {
@@ -193,6 +214,7 @@ matrix_checks!(sim2_matrix, Sim2<f64>, 4, 2);
 matrix_checks!(sot3_matrix, SOT3<f64>, 4, 3);
 matrix_checks!(intrinsics_matrix, Intrinsics<f64>, 4, 2);
 matrix_checks!(aff2_matrix, Aff2<f64>, 6, 2);
+matrix_checks!(two_frame2_matrix, TwoFrame2<f64, 2, 1, 7>, 7, 2);
 matrix_checks!(sek3_matrix, SEK3<f64, 3, 12>, 12, 3);
 matrix_checks!(two_frame_matrix, TwoFrame<f64, 2, 2, 15>, 15, 3);
 

@@ -14,6 +14,7 @@
 //! | [`SL3`] | SL(3), homographies | 8 | R³ (and image points) | see [`SL3`] |
 //! | [`SEK3`] | SE_k(3) | 3 + 3k | R³ | [θ; ρ₁; …; ρₖ] |
 //! | [`TwoFrame`] | two-frame group | 3 + 3(k + l) | R³ | [θ; ρ for each x; ρ for each y] |
+//! | [`TwoFrame2`] ([`SEK2`] = SE_k(2)) | planar two-frame group | 1 + 2(k + l) | R² | [θ; ρ for each x; ρ for each y] |
 //! | [`Sim2`] | Sim(2) | 4 | R² | [ρx, ρy, θ, σ] |
 //! | [`SOT3`] | SO(3) × R⁺ | 4 | R³ | [θ; σ] |
 //! | [`Intrinsics`] | camera intrinsics | 4 | R² (normalized → pixels) | [ρx, ρy, σx, σy] |
@@ -44,6 +45,7 @@ extern crate alloc;
 mod aff2;
 pub mod algorithms;
 pub mod bundle;
+mod cast;
 #[cfg(feature = "rand")]
 pub mod random;
 mod fmt;
@@ -67,6 +69,7 @@ mod so3;
 mod sot3;
 mod tangent_group;
 pub mod traits;
+mod two_frame2;
 
 pub use aff2::Aff2;
 pub use intrinsics::Intrinsics;
@@ -85,7 +88,8 @@ pub use so2::SO2;
 pub use so3::SO3;
 pub use sot3::SOT3;
 pub use tangent_group::{TangentGroup, TSE23, TSE3, TSGal3, TSO3};
-pub use traits::{DenseMatrix, Jacobian, LieGroup, Manifold, Tangent};
+pub use traits::{CastScalar, DenseMatrix, Jacobian, LieGroup, Manifold, Tangent};
+pub use two_frame2::{TwoFrame2, SEK2};
 
 // Paths used by the `bundle!` macro in the caller's crate.
 #[doc(hidden)]
@@ -99,7 +103,8 @@ pub use rand as __rand;
 /// `use lie_geometry::prelude::*;` brings in the traits and every type.
 pub mod prelude {
     pub use crate::{
-        bundle, manifold_bundle, Aff2, Intrinsics, Jacobian, LieGroup, Manifold, Rn, SGal3, Sim2, Sim3, Tangent,
-        TangentGroup, TwoFrame, S2, SE2, SE23, SE3, SEK3, SL3, SO2, SO3, SOT3, TSE23, TSE3, TSGal3, TSO3,
+        bundle, manifold_bundle, Aff2, CastScalar, Intrinsics, Jacobian, LieGroup, Manifold, Rn, SGal3, Sim2, Sim3,
+        Tangent, TangentGroup, TwoFrame, TwoFrame2, S2, SE2, SE23, SE3, SEK2, SEK3, SL3, SO2, SO3, SOT3, TSE23, TSE3,
+        TSGal3, TSO3,
     };
 }

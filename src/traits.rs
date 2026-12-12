@@ -48,6 +48,14 @@ impl<T: Real> DenseMatrix<T> for DMatrix<T> {
     }
 }
 
+/// Conversion to another scalar type, such as `f32` from `f64`, for generic code. Every type implements it by
+/// forwarding to its inherent `cast::<U>()`.
+pub trait CastScalar<U: Real> {
+    /// The same type with scalar `U`.
+    type Output;
+    fn cast_scalar(&self) -> Self::Output;
+}
+
 /// A smooth manifold with a retraction: `x.plus(δ)` and `y.minus(x)` with `x.plus(y.minus(x)) == y`.
 pub trait Manifold<const DOF: usize>: Clone + Debug {
     type Scalar: Real;

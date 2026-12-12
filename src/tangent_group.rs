@@ -22,7 +22,9 @@
 
 use crate::linalg::phi_dual;
 use crate::scalar::c;
-use crate::traits::{DenseMatrix, Jacobian, LieGroup, Manifold, Tangent};
+use crate::traits::{CastScalar, DenseMatrix, Jacobian, LieGroup, Manifold, Tangent};
+use crate::Real;
+use simba::scalar::SupersetOf;
 use crate::{SE23, SE3, SGal3, SO3};
 use nalgebra::{DMatrix, SMatrix, SVector};
 
@@ -76,6 +78,15 @@ impl<G: Manifold<N>, const N: usize, const D: usize, const M: usize> TangentGrou
     /// The Lie algebra part b, as a tangent vector of G.
     pub fn algebra(&self) -> &SVector<G::Scalar, N> {
         &self.b
+    }
+    /// The same element with another scalar type, such as `f32` from `f64`.
+    pub fn cast<U>(&self) -> TangentGroup<G::Output, N, D, M>
+    where
+        G: CastScalar<U>,
+        G::Output: Manifold<N, Scalar = U>,
+        U: Real + SupersetOf<G::Scalar>,
+    {
+        TangentGroup { x: self.x.cast_scalar(), b: self.b.map(nalgebra::convert) }
     }
 
     fn split(tau: &Tangent<G::Scalar, M>) -> (Tangent<G::Scalar, N>, Tangent<G::Scalar, N>) {

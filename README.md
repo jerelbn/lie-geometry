@@ -17,6 +17,7 @@ robotics](https://arxiv.org/abs/1812.01537)".
 | `SL3<T>` | SL(3), homographies | 8 | R³ (and image points) | affine then projective, see below |
 | `SEK3<T, K, 3 + 3K>` | SE_k(3) | 3 + 3K | R³ | [θ; ρ₁; …; ρ_K] |
 | `TwoFrame<T, K, L, 3 + 3(K + L)>` | two-frame group | 3 + 3(K + L) | R³ | [θ; ρ for each x; ρ for each y] |
+| `TwoFrame2<T, K, L, 1 + 2(K + L)>` | planar two-frame group (`SEK2` = SE_k(2)) | 1 + 2(K + L) | R² | [θ; ρ for each x; ρ for each y] |
 | `Sim2<T>` | Sim(2) | 4 | R² | [ρx, ρy, θ, σ] |
 | `SOT3<T>` | SO(3) × R⁺, scaled rotation | 4 | R³ | [θ; σ] |
 | `Intrinsics<T>` | camera intrinsics (IN) | 4 | R² (normalized → pixels) | [ρx, ρy, σx, σy] |
@@ -54,7 +55,8 @@ Every type also has:
 
 - `Default` (the identity).
 - `Display`, which honors precision, as in `{:.3}`.
-- `cast::<U>()` to another scalar type.
+- `cast::<U>()` to another scalar type, and the `CastScalar` trait for generic code (it is how
+  `TangentGroup::cast` reaches G).
 - `approx::AbsDiffEq`, with a ≈ b when ‖a ⊖ b‖ ≤ ε, so q and −q compare equal.
 - Conversions to and from nalgebra: `UnitQuaternion` and `Rotation3` for `SO3`, `UnitComplex` and `Rotation2` for
   `SO2`, `Isometry3` for `SE3`, `Isometry2` for `SE2`.
@@ -99,7 +101,8 @@ contact points on legged robots. SE(3) and SE₂(3) are K = 1 and K = 2 with a d
 (Barrau and Bonnabel, IEEE TAC 2022, Eq. 10) adds L vectors in the body frame, such as IMU biases, which the right factor rotates:
 (R₁, x, y)(R₂, x′, y′) = (R₁R₂, x + R₁x′, R₂ᵀy + y′). It is isomorphic to SE_{K+L}(3) through y ↦ Ry, so the
 two share Exp, Log and the Jacobians; it differs in the stored state and the error that state induces. Both take
-their DOF as an extra parameter, as the tangent group does.
+their DOF as an extra parameter, as the tangent group does. `TwoFrame2` is the planar version over SO(2), and
+`SEK2<T, K, 1 + 2K>` is its case with no body-frame vectors, SE_k(2).
 
 `manifold_bundle!` is `bundle!` for members that are only manifolds, such as a gravity direction on S² next to a pose:
 
@@ -133,9 +136,13 @@ Notes:
 
 - Exp and Log of Sim(3) are closed forms. Their coefficients depend on both σ and θ. They are summed from a
   series for σ² + θ² < 1 and taken from closed forms elsewhere.
-- Sim(2)'s Exp and Log use the same coefficients: in complex form t = φ(σ + iθ) ρ. The intrinsics group is two
-  copies of the affine group of the line, with closed forms throughout. SOT(3)'s blocks are SO(3)'s.
-- Sim(3)'s and Sim(2)'s Jacobians, SL(3)'s and Aff(2)'s Exp, Log and Jacobians, and the off-diagonal block of the tangent group's Jacobian
+- Sim(2)'s Exp and Log use the same coefficients: in complex form t = φ(σ + iθ) ρ. Its Jacobians are closed forms
+  too, Jl = [[φ(z), ψ(z) B], [0, I]] with ψ(z) = (φ(z) − 1)/z summed from its series for |z| < 1. The intrinsics
+  group is two copies of the affine group of the line, with closed forms throughout. SOT(3)'s blocks are SO(3)'s,
+  and `TwoFrame2`'s are SE(2)'s.
+- `series.py --check` also measures these switches. At |z| = 1 the worst closed-form errors are 2.1e-15 for
+  Sim(3)'s c coefficient, the limiting one, and 6.5e-16 for Sim(2)'s ψ(z).
+- Sim(3)'s Jacobians, SL(3)'s and Aff(2)'s Exp, Log and Jacobians, and the off-diagonal block of the tangent group's Jacobian
   have no practical closed form. They are evaluated as the matrix functions φ(±ad_τ), with φ(A) = (e^A − I)/A, by
   scaling and squaring. Near zero this evaluates the Taylor series directly, so it is accurate there too. The
   tangent group's diagonal blocks are G's own closed forms.
@@ -153,7 +160,7 @@ Notes:
 
 - SGal(3)'s `act` on a 3D point is p ↦ R p + t, with time dropped. It is not a group action. Use
   `act_event` for the action on (p, t) events.
-- `Rn`, bundles, `SEK3`, `TwoFrame` and the tangent group use a dynamic `DMatrix` for their matrix form, because N + 1 is not a
+- `Rn`, bundles, `SEK3`, `TwoFrame`, `TwoFrame2` and the tangent group use a dynamic `DMatrix` for their matrix form, because N + 1 is not a
   stable const generic.
 
 ## Tests
@@ -163,14 +170,16 @@ Notes:
 - Every Jacobian of every operation against central finite differences, at tangent magnitudes from 1e-9 to 2.9
   rad, which covers both sides of every series/closed-form switch.
 - Each coefficient's series against its closed form at the switch, and in `f32` against `f64`. For Sim(3)
-  this covers the whole circle σ² + θ² = 1, plus W against quadrature.
+  this covers the whole circle σ² + θ² = 1, plus W against quadrature; Sim(2)'s closed-form Jacobians are
+  checked against φ(ad_τ) on both sides of their switch.
 - The matrix functions e^A, φ(A), Dφ(A)[B] and log against their definitions.
 - The group axioms.
 - `Exp = expm(hat)`, `Ad = X hat X⁻¹` and `ad = [hat, hat]` on the matrix representation.
 - `Jl = Ad Jr` and round trips.
 
-It also checks logs near θ = π, S² near its basis switch, B-spline derivatives and Jacobians, conversions, casts
-and, with `--features serde`, serialization.
+It also checks logs near θ = π, S² near its basis switch, B-spline derivatives and Jacobians and the bi-invariant
+mean on every group, `f32` against `f64` for the groups computed by scaling and squaring, conversions, casts and,
+with `--features serde`, serialization.
 
 ## Features
 

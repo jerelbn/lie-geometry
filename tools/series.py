@@ -8,6 +8,9 @@ those terms suffice below θ = 0.5, where every coefficient takes its series and
 the worst relative error of each f64 closed form at and above a few candidate thresholds, which is how the
 thresholds were chosen: each is where the closed form comes within about 10 ulp of the exact value.
 
+With --check it also measures the coefficients of Sim(3), Sim(2) and the intrinsics group, which depend on two
+variables or have odd powers, and whose series the Rust code sums at run time (see `check_two_variable`).
+
 Usage: python3 tools/series.py [--check]
 """
 
@@ -143,5 +146,97 @@ def check():
         print(f"{name:20} {th:>10}   " + "  ".join(f"{w:8.1e}" for w in worst))
 
 
+# ---- Coefficients of two variables, or with odd powers --------------------------------------------------------
+#
+# Sim(3)'s W(θ, σ) = a I + b [θ]× + c [θ]×², Sim(2)'s ψ(z) and the intrinsics' ψ(σ) are not even series in one
+# angle, so the Rust code sums their series at run time (with the recurrences below) instead of storing
+# constants. This section measures where their f64 closed forms become accurate, against the same series in
+# exact rational arithmetic. With z = σ + iθ and φ(z) = (e^z − 1)/z: a = φ(σ), b = Im φ(z)/θ,
+# c = (φ(σ) − Re φ(z))/θ², ψ(z) = (φ(z) − 1)/z = Σ zᵏ/(k+2)!.
+
+
+def w_exact(sigma, theta, n=100):
+    """(a, b, c), summed exactly: zᵏ = pₖ + iθ qₖ and rₖ = (σᵏ − pₖ)/θ² follow polynomial recurrences."""
+    sg, t2 = F(sigma), F(theta) ** 2
+    sk, p, q, r, f = F(1), F(1), F(0), F(0), F(1)
+    a = b = cc = F(0)
+    for k in range(n):
+        f /= k + 1
+        a, b, cc = a + sk * f, b + q * f, cc + r * f
+        p, q, r, sk = sg * p - t2 * q, p + sg * q, sg * r + q, sk * sg
+    return a, b, cc
+
+
+def phi_real(x):
+    return math.expm1(x) / x if abs(x) >= 1e-5 else 1 + x * (0.5 + x / 6)
+
+
+def w_closed(sigma, theta):
+    """The f64 closed forms of src/sim3.rs, with sinc and (1 − cos)/θ² evaluated accurately as Angle does."""
+    t2 = theta * theta
+    r2 = sigma * sigma + t2
+    sinc = s(theta) / theta if theta > 0 else 1.0
+    omc = 2 * (s(theta / 2) / theta) ** 2 if theta > 0 else 0.5
+    e = math.exp(sigma)
+    a = phi_real(sigma)
+    return a, (sigma * e * sinc + 1 - e * c(theta)) / r2, (sigma * e * omc + a - e * sinc) / r2
+
+
+def psi_complex_exact(sigma, theta, n=100):
+    zr, zi = F(sigma), F(theta)
+    pr, pi, f = F(1), F(0), F(1)
+    acc_r = acc_i = F(0)
+    for k in range(n):
+        f /= k + 2 if k else 2
+        acc_r, acc_i = acc_r + pr * f, acc_i + pi * f
+        pr, pi = pr * zr - pi * zi, pr * zi + pi * zr
+    return acc_r, acc_i
+
+
+def psi_complex_closed(sigma, theta):
+    """(φ(z) − 1)/z in f64, with φ(z) = (a − θ²c) + iθb from the W coefficients."""
+    a, b, cc = w_closed(sigma, theta)
+    nr, ni = a - theta * theta * cc - 1, theta * b
+    d = sigma * sigma + theta * theta
+    return (nr * sigma + ni * theta) / d, (ni * sigma - nr * theta) / d
+
+
+def psi_real_exact(x, n=100):
+    acc, f, xk = F(0), F(1, 2), F(1)
+    for k in range(n):
+        acc += xk * f
+        f /= k + 3
+        xk *= F(x)
+    return acc
+
+
+def check_two_variable():
+    radii = [0.25 * i for i in range(1, 9)]
+    angles = [math.pi * j / 32 for j in range(33)]
+    pts = [(r, r * c(ph), r * s(ph)) for r in radii for ph in angles]
+    print(f"\n{'coefficient':20} {'used above':>10}   worst f64 closed-form relative error at |z| ≥ 0.5 / 1.0 / 1.5")
+    w = {}
+    for r, sg, th in pts:
+        ex, cl = w_exact(sg, th), w_closed(sg, th)
+        for name, e, f in zip(("SIM3_W_A", "SIM3_W_B", "SIM3_W_C"), ex, cl):
+            w.setdefault(name, []).append((r, float(abs((F(f) - e) / e))))
+        er, ei = psi_complex_exact(sg, th)
+        fr, fi = psi_complex_closed(sg, th)
+        err = math.hypot(fr - float(er), fi - float(ei)) / math.hypot(float(er), float(ei))
+        w.setdefault("SIM2_PSI_Z", []).append((r, err))
+    used = {"SIM3_W_A": "|σ|≥1e-5", "SIM3_W_B": "|z| ≥ 1", "SIM3_W_C": "|z| ≥ 1", "SIM2_PSI_Z": "|z| ≥ 1"}
+    for name, errs in w.items():
+        worst = [max(e for r, e in errs if r >= lo - 1e-9) for lo in (0.5, 1.0, 1.5)]
+        print(f"{name:20} {used[name]:>10}   " + "  ".join(f"{x:8.1e}" for x in worst))
+    errs = [(abs(x), float(abs((F((math.expm1(x) - x) / (x * x)) - e) / e)))
+            for x in [0.05 * i * sg for i in range(1, 41) for sg in (1, -1)] for e in [psi_real_exact(x)]]
+    worst = [max(e for a, e in errs if a >= lo - 1e-9) for lo in (0.5, 1.0, 1.5)]
+    print(f"{'INTRINSICS_PSI':20} {'|σ| ≥ 1':>10}   " + "  ".join(f"{x:8.1e}" for x in worst))
+
+
 if __name__ == "__main__":
-    check() if "--check" in sys.argv else emit()
+    if "--check" in sys.argv:
+        check()
+        check_two_variable()
+    else:
+        emit()

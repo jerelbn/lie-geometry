@@ -3,10 +3,13 @@
 //!
 //! Identify R² with ℂ, so that rotation by θ and scaling by e^σ are multiplication by e^z with z = σ + iθ.
 //! Exp is then a closed form, t = φ(z) ρ with φ(z) = (e^z − 1)/z, the complex number
-//! A + iB = (a − θ²c) + iθb in the coefficients of Sim(3)'s W(θ, σ). Log divides by it. The Jacobians are
-//! φ(±ad_τ), evaluated by scaling and squaring.
+//! A + iB = (a − θ²c) + iθb in the coefficients of Sim(3)'s W(θ, σ). Log divides by it.
+//!
+//! The Jacobians are closed forms too. ad_τ = [[z, B], [0, 0]] with B = [−Jρ, −ρ] (J the rotation by 90°), so
+//! Jl = φ(ad_τ) = [[φ(z), ψ(z) B], [0, I]] with ψ(z) = (φ(z) − 1)/z = Σ zᵏ/(k+2)!, and
+//! Jl⁻¹ = [[φ(z)⁻¹, −φ(z)⁻¹ ψ(z) B], [0, I]]; Jr(τ) = Jl(−τ). ψ is summed from its series for |z| < 1, where its
+//! closed form cancels (`tools/series.py --check` measures the switch).
 
-use crate::linalg::phi;
 use crate::scalar::{c, Real};
 use crate::se2::SE2;
 use crate::sim3::w_coeffs;
@@ -56,6 +59,51 @@ fn phi_complex<T: Real>(theta: T, sigma: T) -> (T, T) {
     let t2 = theta * theta;
     let (a, b, cc) = w_coeffs(t2, sigma);
     (a - t2 * cc, theta * b)
+}
+
+/// Number of terms of the series of ψ, used for |z| < 1.
+const PSI_TERMS: usize = 24;
+
+/// ψ(σ + iθ) = (φ(z) − 1)/z.
+fn psi_complex<T: Real>(theta: T, sigma: T) -> (T, T) {
+    if sigma * sigma + theta * theta < T::one() {
+        // Σ zᵏ/(k+2)! by Horner's rule in ℂ.
+        let mut f = [0.0; PSI_TERMS];
+        let mut x = 0.5;
+        for (k, fk) in f.iter_mut().enumerate() {
+            *fk = x;
+            x /= (k + 3) as f64;
+        }
+        f.iter().rev().fold((T::zero(), T::zero()), |(ar, ai), &fk| (ar * sigma - ai * theta + c(fk), ar * theta + ai * sigma))
+    } else {
+        let (a, b) = phi_complex(theta, sigma);
+        let (nr, ni) = (a - T::one(), b);
+        let d = sigma * sigma + theta * theta;
+        ((nr * sigma + ni * theta) / d, (ni * sigma - nr * theta) / d)
+    }
+}
+
+/// The 2 × 2 matrix of multiplication by A + iB.
+fn cmat<T: Real>((a, b): (T, T)) -> Matrix2<T> {
+    Matrix2::new(a, -b, b, a)
+}
+
+/// Jl(τ), or Jl(τ)⁻¹ with `inv`.
+fn ljac_impl<T: Real>(tau: &Tangent<T, 4>, inv: bool) -> Jacobian<T, 4> {
+    let rho = Vector2::new(tau[0], tau[1]);
+    let (theta, sigma) = (tau[2], tau[3]);
+    let (pa, pb) = phi_complex(theta, sigma);
+    let p = if inv {
+        let n = pa * pa + pb * pb;
+        cmat((pa / n, -pb / n))
+    } else {
+        cmat((pa, pb))
+    };
+    let pb_ = cmat(psi_complex(theta, sigma)) * Matrix2::from_columns(&[-perp(&rho), -rho]);
+    let mut m = Jacobian::<T, 4>::identity();
+    m.fixed_view_mut::<2, 2>(0, 0).copy_from(&p);
+    m.fixed_view_mut::<2, 2>(0, 2).copy_from(&(if inv { -(p * pb_) } else { pb_ }));
+    m
 }
 
 /// Multiplication by the complex number A + iB.
@@ -113,10 +161,16 @@ impl<T: Real> LieGroup<4, 2> for Sim2<T> {
         m
     }
     fn rjac(tau: &Tangent<T, 4>) -> Jacobian<T, 4> {
-        phi(&-Self::small_adj(tau))
+        ljac_impl(&-tau, false)
     }
     fn ljac(tau: &Tangent<T, 4>) -> Jacobian<T, 4> {
-        phi(&Self::small_adj(tau))
+        ljac_impl(tau, false)
+    }
+    fn rjac_inv(tau: &Tangent<T, 4>) -> Jacobian<T, 4> {
+        ljac_impl(&-tau, true)
+    }
+    fn ljac_inv(tau: &Tangent<T, 4>) -> Jacobian<T, 4> {
+        ljac_impl(tau, true)
     }
     fn small_adj(tau: &Tangent<T, 4>) -> Jacobian<T, 4> {
         let rho = Vector2::new(tau[0], tau[1]);
@@ -185,5 +239,24 @@ impl<T: Real> core::fmt::Display for Sim2<T> {
         f.write_str(", s: ")?;
         core::fmt::Display::fmt(&self.s, f)?;
         f.write_str(" }")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The closed-form Jacobian agrees with φ(ad_τ) by scaling and squaring, on both sides of ψ's switch.
+    #[test]
+    fn ljac_matches_matrix_function() {
+        for r in [1e-6, 0.3, 0.999, 1.001, 2.5] {
+            for k in 0..8 {
+                let ph = core::f64::consts::PI * (k as f64 / 4.0 - 1.0);
+                let tau = Tangent::<f64, 4>::new(0.7, -0.4, r * ph.sin(), r * ph.cos());
+                let num = crate::linalg::phi(&Sim2::small_adj(&tau));
+                assert!((Sim2::ljac(&tau) - num).abs().max() < 1e-14, "Jl at |z| = {r}");
+                assert!((Sim2::ljac_inv(&tau) * num - Jacobian::identity()).abs().max() < 1e-14);
+            }
+        }
     }
 }

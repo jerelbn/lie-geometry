@@ -236,6 +236,102 @@ fn spline_derivatives() {
     check_spline::<SGal3<f64>, 10, 3>();
 }
 
+/// The spline code is generic, so small instances of the const-generic types cover it; the finite differences
+/// of its velocity and acceleration Jacobians grow steeply with DOF (TSE23 alone would take seconds).
+#[test]
+fn spline_derivatives_new_groups() {
+    check_spline::<Sim3<f64>, 7, 3>();
+    check_spline::<Sim2<f64>, 4, 2>();
+    check_spline::<SL3<f64>, 8, 3>();
+    check_spline::<Aff2<f64>, 6, 2>();
+    check_spline::<SOT3<f64>, 4, 3>();
+    check_spline::<Intrinsics<f64>, 4, 2>();
+    check_spline::<SEK3<f64, 2, 9>, 9, 3>();
+    check_spline::<TwoFrame<f64, 1, 1, 9>, 9, 3>();
+    check_spline::<TwoFrame2<f64, 2, 1, 7>, 7, 2>();
+    check_spline::<TSO3<f64>, 6, 3>();
+}
+
+/// The bi-invariant mean of points placed symmetrically about c is c.
+fn check_average<G, const N: usize, const D: usize>()
+where
+    G: LieGroup<N, D, Scalar = f64>,
+{
+    use lie_geometry::algorithms::average_biinvariant;
+    let mut r = rng();
+    for _ in 0..5 {
+        let c = G::random(&mut r);
+        let d: SVector<f64, N> = lie_geometry::random::uniform_vector::<f64, _, N>(&mut r) * 0.3;
+        let e: SVector<f64, N> = lie_geometry::random::uniform_vector::<f64, _, N>(&mut r) * 0.3;
+        let pts = [c.rplus(&d), c.rplus(&-d), c.rplus(&e), c.rplus(&-e)];
+        let mean = average_biinvariant(&pts, 1e-13, 100).expect("mean converges");
+        // The mean is defined by Σ Log(mean⁻¹ pᵢ) = 0.
+        let res: SVector<f64, N> = pts.iter().map(|p| p.rminus(&mean)).sum();
+        assert!(res.norm() < 1e-10, "mean residual {}", res.norm());
+    }
+}
+
+#[test]
+fn averages_new_groups() {
+    check_average::<SE3<f64>, 6, 3>();
+    check_average::<Sim3<f64>, 7, 3>();
+    check_average::<Sim2<f64>, 4, 2>();
+    check_average::<SL3<f64>, 8, 3>();
+    check_average::<Aff2<f64>, 6, 2>();
+    check_average::<SOT3<f64>, 4, 3>();
+    check_average::<Intrinsics<f64>, 4, 2>();
+    check_average::<SEK3<f64, 3, 12>, 12, 3>();
+    check_average::<TwoFrame<f64, 2, 2, 15>, 15, 3>();
+    check_average::<TwoFrame2<f64, 2, 1, 7>, 7, 2>();
+    check_average::<TSE23<f64>, 18, 3>();
+}
+
+/// The groups computed by scaling and squaring (SL(3), Aff(2)) and Sim(2)'s closed-form Jacobians in f32 stay
+/// close to their f64 values.
+#[test]
+fn f32_matrix_function_groups() {
+    fn check<G64, G32, const N: usize, const D: usize>(name: &str, tol: f64)
+    where
+        G64: LieGroup<N, D, Scalar = f64> + CastScalar<f32, Output = G32>,
+        G32: LieGroup<N, D, Scalar = f32>,
+    {
+        let mut r = rng();
+        for scale in [1e-3, 0.3, 0.99, 1.01, 2.0] {
+            for _ in 0..3 {
+                let tau = lie_geometry::random::uniform_vector::<f64, _, N>(&mut r).normalize() * scale;
+                let t32 = tau.map(|v| v as f32);
+                let d = |a: SMatrix<f64, N, N>, b: SMatrix<f32, N, N>| (a - b.map(f64::from)).abs().max();
+                assert!(d(G64::rjac(&tau), G32::rjac(&t32)) < tol, "{name} rjac f32 at {scale}");
+                assert!(d(G64::rjac_inv(&tau), G32::rjac_inv(&t32)) < tol, "{name} rjac_inv f32 at {scale}");
+                let x = G64::exp(&tau);
+                let back = x.cast_scalar().log().map(f64::from);
+                assert!((back - tau).abs().max() < tol, "{name} log(exp) f32 at {scale}");
+            }
+        }
+    }
+    check::<SL3<f64>, SL3<f32>, 8, 3>("SL3", 2e-5);
+    check::<Aff2<f64>, Aff2<f32>, 6, 2>("Aff2", 2e-5);
+    check::<Sim2<f64>, Sim2<f32>, 4, 2>("Sim2", 2e-5);
+}
+
+#[test]
+fn tangent_group_cast() {
+    let mut r = rng();
+    let x = TSE23::<f64>::random(&mut r);
+    let y: TSE23<f32> = x.cast::<f32>();
+    assert!(y.cast::<f64>().is_approx(&x, 1e-5));
+    let z = TangentGroup::<Rn<f64, 2>, 2, 2, 4>::random(&mut r);
+    assert!(z.cast::<f32>().cast::<f64>().is_approx(&z, 1e-6));
+    // Generic code reaches it through CastScalar.
+    fn generic<G: CastScalar<f32>>(g: &G) -> G::Output {
+        g.cast_scalar()
+    }
+    assert!(generic(&x).cast::<f64>().is_approx(&x, 1e-5));
+    let w = TwoFrame2::<f64, 2, 1, 7>::random(&mut r);
+    assert!(generic(&w).cast::<f64>().is_approx(&w, 1e-5));
+    assert_eq!(format!("{:.0}", TwoFrame2::<f64, 1, 1, 5>::identity()), "TwoFrame2 { θ: 0, world: [[0, 0]], body: [[0, 0]] }");
+}
+
 #[cfg(feature = "serde")]
 #[test]
 fn serde_new_groups() {
@@ -273,6 +369,7 @@ fn serde_more_groups() {
     round_trip(Aff2::<f64>::random(&mut r));
     round_trip(SEK3::<f64, 3, 12>::random(&mut r));
     round_trip(TwoFrame::<f64, 2, 2, 15>::random(&mut r));
+    round_trip(TwoFrame2::<f64, 2, 1, 7>::random(&mut r));
     assert!(serde_json::from_str::<Intrinsics<f64>>(r#"{"f":[0.0,1.0],"c":[0.0,0.0]}"#).is_err());
     assert!(serde_json::from_str::<SOT3<f64>>(r#"{"so3":{"q":[0.0,0.0,0.0,1.0]},"s":0.0}"#).is_err());
     assert!(serde_json::from_str::<Sim2<f64>>(r#"{"t":[0.0,0.0],"so2":{"re":1.0,"im":0.0},"s":-2.0}"#).is_err());
