@@ -1,0 +1,16 @@
+[package]
+name = "lie-geometry"
+version = "0.1.0"
+edition = "2024"
+description = "Lie groups (SO2, SE2, SO3, SE3, SE_2(3), SGal3, Rn, bundles) and S2 for state estimation, modeled on manif"
+license = "MIT"
+keywords = ["lie-group", "manifold", "robotics", "slam", "estimation"]
+categories = ["mathematics", "science::robotics"]
+
+[dependencies]
+nalgebra = "0.35"
+rand = { version = "0.10", optional = true }
+
+[features]
+default = ["rand"]
+rand = ["dep:rand"]
